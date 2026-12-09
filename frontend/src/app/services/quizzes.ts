@@ -66,14 +66,15 @@ export async function createQuizQuestion(
 
 export async function startQuizSession(
     contestId: number,
-    participantId: number
+    participantId: number,
+    resumeToken?: string
 ): Promise<QuizSessionResponse> {
 
     return apiRequest<QuizSessionResponse>(
         `/quizzes/contests/${contestId}/session/start/`,
         {
             method: "POST",
-            body: JSON.stringify({participant_id: participantId}),
+            body: JSON.stringify({participant_id: participantId, resume_token: resumeToken}),
         }
     );
 }

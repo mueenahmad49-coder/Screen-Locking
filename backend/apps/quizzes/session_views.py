@@ -80,6 +80,19 @@ class QuizSessionStartView(APIView):
                         "You have already submitted this quiz."
                     )
 
+                resume_token = request.data.get("resume_token")
+                if resume_token:
+                    token_serializer = QuizSessionTokenSerializer(data={"session_token": resume_token})
+                    token_serializer.is_valid(raise_exception=True)
+                    resumed = QuizSession.objects.filter(contest=contest, participant=request.user,
+                        session_token=token_serializer.validated_data["session_token"], is_active=True).first()
+                    if resumed:
+                        resumed.last_heartbeat = now
+                        resumed.save(update_fields=["last_heartbeat"])
+                        return Response({"message": "Quiz session recovered.", "session_token": str(resumed.session_token),
+                            "heartbeat_interval": 15, "session_timeout": SESSION_TIMEOUT,
+                            "violation_count": QuizViolation.objects.filter(session__contest=contest, session__participant=request.user).count()})
+
                 if QuizSession.objects.filter(
                     contest=contest,
                     participant=request.user,
@@ -269,7 +282,7 @@ class QuizViolationView(APIView):
             raise PermissionDenied("You are not registered for this contest.")
         count = events.count()
         result = None
-        if count >= 2:
+        if count >= 2 or data["reason"] == "AI: NO_PERSON":
             submission = QuizSubmissionCreateSerializer(data={"answers": data["answers"]},
                 context={"request": request, "contest": session.contest, "allow_partial_answers": True})
             submission.is_valid(raise_exception=True)

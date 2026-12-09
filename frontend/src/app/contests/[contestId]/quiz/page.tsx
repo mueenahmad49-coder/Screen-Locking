@@ -9,6 +9,7 @@ import {
 } from "react";
 
 import Link from "next/link";
+import LiveAI from "@/app/components/live-ai";
 import { useParams } from "next/navigation";
 
 import { useAuth } from "@/app/hooks/use-auth";
@@ -127,7 +128,36 @@ function QuizContent({participantId}: {participantId: number}) {
   const [retry, setRetry] = useState(0);
   const answersRef = useRef(answers);
   useEffect(() => { answersRef.current = answers; }, [answers]);
+  const aiBlocked = useRef(true);
+  const [aiPaused, setAiPaused] = useState(true);
+  const updateAIBlocked = (blocked: boolean) => { aiBlocked.current = blocked; setAiPaused(blocked); };
   const confirmingClose = useRef(false);
+  const recoveryKey = `quiz-recovery:${participantId}:${contestId}`;
+  const [sessionRetry, setSessionRetry] = useState(0);
+  const [permissionBlocked, setPermissionBlocked] = useState(false);
+  const [windowLease, setWindowLease] = useState(false);
+  const [leaseConflict, setLeaseConflict] = useState(false);
+  useEffect(() => {
+    if (!navigator.locks) { setWindowLease(true); return; }
+    let disposed = false;
+    let release: (() => void) | undefined;
+    const controller = new AbortController();
+    void navigator.locks.request(recoveryKey, {signal: controller.signal}, async () => {
+      if (disposed) return;
+      setLeaseConflict(false); setWindowLease(true);
+      await new Promise<void>(resolve => { release = resolve; });
+    }).catch(() => {});
+    const timer = window.setTimeout(() => { if (!release && !disposed) setLeaseConflict(true); }, 700);
+    return () => { disposed = true; controller.abort(); release?.(); window.clearTimeout(timer); };
+  }, [recoveryKey]);
+  useEffect(() => {
+    if (!windowLease) return;
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(recoveryKey) || "null");
+      if (saved?.answers && typeof saved.answers === "object") setAnswers(saved.answers);
+    } catch { /* storage unavailable */ }
+  }, [windowLease, recoveryKey]);
+
 
   useEffect(() => {
     const updateFullscreen = () => {
@@ -189,6 +219,139 @@ function QuizContent({participantId}: {participantId: number}) {
     localStorage.getItem("contest-platform-auth-change") === authEpoch.current;
 
 
+
+  const cameraStream = useRef<MediaStream | null>(null);
+  const cameraGeneration = useRef(0);
+  const cameraBusy = useRef(false);
+  const cameraPrompt = useRef(false);
+  const cameraHealthy = useRef(false);
+  const monitorCleanup = useRef<(() => void) | null>(null);
+  const [cameraReady, setCameraReady] = useState(false);
+  const [cameraLoading, setCameraLoading] = useState(false);
+  const [cameraError, setCameraError] = useState("");
+  const cameraLive = () => cameraHealthy.current && Boolean(cameraStream.current?.getVideoTracks().some(t => t.readyState === "live" && t.enabled && !t.muted));
+  const stopCamera = useCallback(() => {
+    cameraGeneration.current++;
+    cameraHealthy.current = false;
+    monitorCleanup.current?.();
+    monitorCleanup.current = null;
+    cameraStream.current?.getTracks().forEach(t => t.stop());
+    cameraStream.current = null;
+  }, []);
+  useEffect(() => {
+    window.addEventListener("pagehide", stopCamera);
+    return () => { window.removeEventListener("pagehide", stopCamera); stopCamera(); };
+  }, [stopCamera]);
+  const enableCamera = async () => {
+    if (cameraBusy.current || !identityValid() || closingRef.current) return;
+    cameraBusy.current = true;
+    cameraPrompt.current = true;
+    setCameraLoading(true);
+    setCameraReady(false);
+    setCameraError("");
+    setPermissionBlocked(false);
+    stopCamera();
+    const generation = cameraGeneration.current;
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error("Camera requires localhost or HTTPS.");
+      const stream = await navigator.mediaDevices.getUserMedia({video: {width: {ideal: 640}, height: {ideal: 480}, frameRate: {ideal: 15, max: 20}}, audio: false});
+      if (generation !== cameraGeneration.current || !identityValid() || closingRef.current) {
+        stream.getTracks().forEach(t => t.stop()); return;
+      }
+      cameraStream.current = stream;
+      const track = stream.getVideoTracks()[0];
+      if (!track) throw new Error("No video track available.");
+      // Independent video element keeps monitoring alive across UI changes.
+      const video = document.createElement("video");
+      video.muted = true; video.playsInline = true; video.srcObject = stream;
+      const canvas = document.createElement("canvas");
+      canvas.width = 64; canvas.height = 48;
+      const ctx = canvas.getContext("2d", {willReadFrequently: true});
+      if (!ctx) throw new Error("Unable to initialize camera monitoring.");
+      let timer: number | undefined;
+      const fail = (message: string) => {
+        if (generation !== cameraGeneration.current) return;
+        stopCamera(); setCameraReady(false); setCameraError(message); setCameraLoading(false);
+      };
+      const ended = () => fail("Camera disconnected. Reconnect to continue.");
+      monitorCleanup.current = () => {
+        if (timer !== undefined) window.clearInterval(timer);
+        track.removeEventListener("ended", ended);
+        video.pause(); video.srcObject = null;
+      };
+      track.addEventListener("ended", ended);
+      void video.play().catch(() => fail("Camera playback failed. Reconnect to continue."));
+      let previous: Uint8Array | null = null;
+      let darkSince: number | null = null;
+      let unavailableSince: number | null = null;
+      let lastChange = performance.now();
+      let goodFrames = 0;
+      timer = window.setInterval(() => {
+        if (generation !== cameraGeneration.current) return;
+        const now = performance.now();
+        if (track.readyState !== "live" || !track.enabled) { ended(); return; }
+        if (track.muted || video.readyState < 2 || !video.videoWidth) {
+          goodFrames = 0;
+          unavailableSince ??= now;
+          if (now - unavailableSince >= 5000) fail("No camera frames received. Reconnect to continue.");
+          return;
+        }
+        unavailableSince = null;
+        try {
+          ctx.drawImage(video, 0, 0, 64, 48);
+          const pixels = ctx.getImageData(0, 0, 64, 48).data;
+          const gray = new Uint8Array(64 * 48);
+          let dark = 0, difference = 0;
+          for (let i = 0; i < gray.length; i++) {
+            const j = i * 4;
+            gray[i] = Math.round(0.299 * pixels[j] + 0.587 * pixels[j+1] + 0.114 * pixels[j+2]);
+            if (gray[i] < 18) dark++;
+            if (previous) difference += Math.abs(gray[i] - previous[i]);
+          }
+          if (!previous || difference / gray.length > 0.35) lastChange = now;
+          previous = gray;
+          if (dark / gray.length >= 0.98) {
+            goodFrames = 0; darkSince ??= now;
+            if (now - darkSince >= 5000) fail("Black camera feed detected. Check lighting or reconnect DroidCam.");
+            return;
+          }
+          darkSince = null;
+          if (now - lastChange >= 10000) { fail("Camera feed appears frozen. Reconnect to continue."); return; }
+          goodFrames++;
+          if (goodFrames >= 2 && !cameraHealthy.current) {
+            cameraHealthy.current = true; setCameraReady(true); setCameraError(""); setCameraLoading(false);
+          }
+        } catch { fail("Unable to read camera frames. Reconnect to continue."); }
+      }, 500);
+    } catch (err) {
+      if (generation === cameraGeneration.current) {
+        stopCamera();
+        const denied = err instanceof DOMException && (err.name === "NotAllowedError" || err.name === "PermissionDeniedError");
+        setPermissionBlocked(denied);
+        setCameraError(denied ? "Camera permission blocked. Allow camera in Chrome site settings, then retry." : err instanceof Error ? err.message : "Camera unavailable.");
+      }
+    } finally {
+      cameraBusy.current = false; cameraPrompt.current = false;
+      if (!cameraStream.current) setCameraLoading(false);
+    }
+  };
+  useEffect(() => {
+    let disposed = false;
+    let permission: PermissionStatus | undefined;
+    const changed = () => {
+      if (disposed || !permission) return;
+      setPermissionBlocked(permission.state === "denied");
+      if (permission.state === "granted" || permission.state === "prompt") setCameraError("");
+    };
+    void navigator.permissions?.query({name: "camera" as PermissionName}).then(p => {
+      if (disposed) return;
+      permission = p; changed(); p.addEventListener("change", changed);
+    }).catch(() => {});
+    return () => { disposed = true; permission?.removeEventListener("change", changed); };
+  }, []);
+  const cameraPreview = (node: HTMLVideoElement | null) => {
+    if (node && node.srcObject !== cameraStream.current) node.srcObject = cameraStream.current;
+  };
 
   // Synchronize official contest time
 
@@ -362,13 +525,25 @@ function QuizContent({participantId}: {participantId: number}) {
     contestStatus === "ONGOING";
 
 
+  useEffect(() => {
+    if (!contestAvailable || !isParticipant || accountChanged || terminated || score !== null || sessionError || closing) {
+      stopCamera();
+      setCameraReady(false);
+    }
+  }, [contestAvailable, isParticipant, accountChanged, terminated, score, sessionError, closing, stopCamera]);
+  const reportAI = (reason: string) => {
+    if (!isParticipant || !sessionToken || contestStatus !== "ONGOING" || !isFullscreen || !identityValid() || !cameraLive() || warningPending.current || closingRef.current || confirmingClose.current || submissionCompleted.current || submissionInProgress.current) return;
+    warningPending.current = true;
+    setIncident({id: crypto.randomUUID(), reason, answers: Object.entries(answersRef.current).map(([id, option]) => ({question_id: Number(id), selected_option_id: option}))});
+    setWarning(reason);
+  };
   // Monitor one incident until the participant explicitly resumes.
   useEffect(() => {
     if (!isParticipant || !sessionToken || !hasEnteredFullscreen ||
         contestStatus !== "ONGOING" || score !== null || sessionError) return;
 
     const report = (reason: string) => {
-      if (!identityValid() || warningPending.current || closingRef.current || confirmingClose.current ||
+      if (!identityValid() || !cameraHealthy.current || cameraPrompt.current || warningPending.current || closingRef.current || confirmingClose.current ||
           submissionCompleted.current || submissionInProgress.current) return;
       warningPending.current = true;
       setIncident({id: crypto.randomUUID(), reason, answers: Object.entries(answersRef.current).map(([id, option]) => ({question_id: Number(id), selected_option_id: option}))});
@@ -478,6 +653,7 @@ function QuizContent({participantId}: {participantId: number}) {
         setViolationCount(response.violation_count);
         if (response.terminated) {
           submissionCompleted.current = true;
+          try { sessionStorage.removeItem(recoveryKey); } catch {}
           setTerminated(true);
           setSessionToken(null);
           if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
@@ -498,7 +674,7 @@ function QuizContent({participantId}: {participantId: number}) {
   }, [terminated]);
 
   const resumeQuiz = async () => {
-    if (incident || terminated) return;
+    if (incident || terminated || !cameraLive()) return;
     setFullscreenError("");
     if (document.hidden || !document.hasFocus()) {
       setFullscreenError("Return focus to the quiz window first.");
@@ -509,6 +685,7 @@ function QuizContent({participantId}: {participantId: number}) {
     }
     if (document.fullscreenElement === document.documentElement &&
         document.hasFocus() && !document.hidden) {
+      updateAIBlocked(true);
       warningPending.current = false;
       setWarning("");
     }
@@ -518,7 +695,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
   useEffect(() => {
 
-    if (!isParticipant || !contestAvailable || !identityValid()) {
+    if (!isParticipant || !contestAvailable || !identityValid() || !windowLease) {
       return;
     }
 
@@ -527,7 +704,15 @@ function QuizContent({participantId}: {participantId: number}) {
     if (!sessionRequest.current) {
 
       sessionRequest.current =
-        startQuizSession(contestId, participantId);
+        (async () => {
+          let savedToken: string | undefined;
+          try { savedToken = JSON.parse(sessionStorage.getItem(recoveryKey) || "null")?.token; } catch {}
+          if (savedToken) {
+            // Resume only with the original token, verified by the backend.
+            return startQuizSession(contestId, participantId, savedToken);
+          }
+          return startQuizSession(contestId, participantId);
+        })();
 
     }
 
@@ -540,6 +725,7 @@ function QuizContent({participantId}: {participantId: number}) {
           return;
         }
 
+        try { sessionStorage.setItem(recoveryKey, JSON.stringify({token: data.session_token, answers: answersRef.current})); } catch {}
         setSessionToken(data.session_token);
         setViolationCount(data.violation_count);
 
@@ -578,10 +764,21 @@ function QuizContent({participantId}: {participantId: number}) {
     contestId,
     isParticipant,
     contestAvailable,
-    participantId,
+    participantId, windowLease, sessionRetry, recoveryKey,
   ]);
 
 
+  useEffect(() => {
+    if (!sessionToken || !windowLease) return;
+    try { sessionStorage.setItem(recoveryKey, JSON.stringify({token: sessionToken, answers})); } catch {}
+  }, [sessionToken, answers, recoveryKey, windowLease]);
+  useEffect(() => {
+    if (sessionError !== "Another quiz window is already active." || !windowLease || !contestAvailable) return;
+    const timer = window.setTimeout(() => {
+      sessionRequest.current = null; setSessionError(""); setSessionLoading(true); setSessionRetry(n => n + 1);
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [sessionError, windowLease, contestAvailable]);
   // Send heartbeat to backend
 
   useEffect(() => {
@@ -720,7 +917,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
   const loadQuestions = useCallback(async () => {
 
-    if (!sessionToken || !isFullscreen || warningPending.current || document.hidden || !document.hasFocus() || document.fullscreenElement !== document.documentElement) {
+    if (!cameraLive() || !sessionToken || !isFullscreen || warningPending.current || document.hidden || !document.hasFocus() || document.fullscreenElement !== document.documentElement) {
       return;
     }
 
@@ -749,7 +946,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
     }
 
-  }, [contestId, sessionToken, isFullscreen]);
+  }, [contestId, sessionToken, isFullscreen, cameraReady]);
 
 
   useEffect(() => {
@@ -759,6 +956,7 @@ function QuizContent({participantId}: {participantId: number}) {
       !sessionToken ||
       !isParticipant ||
       !isFullscreen ||
+      !cameraReady ||
       warning ||
       questionsRequested.current
     ) {
@@ -767,7 +965,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
     const requestTimer = window.setTimeout(() => {
 
-      if (document.fullscreenElement !== document.documentElement || warningPending.current || document.hidden || !document.hasFocus()) return;
+      if (!cameraLive() || document.fullscreenElement !== document.documentElement || warningPending.current || document.hidden || !document.hasFocus()) return;
       questionsRequested.current = true;
 
       void loadQuestions();
@@ -786,6 +984,7 @@ function QuizContent({participantId}: {participantId: number}) {
     isParticipant,
     isFullscreen,
     warning,
+    cameraReady,
     loadQuestions,
   ]);
 
@@ -801,6 +1000,7 @@ function QuizContent({participantId}: {participantId: number}) {
       contestStatus !== "ONGOING" ||
       !sessionToken ||
       !isFullscreen ||
+      !cameraLive() || aiBlocked.current ||
       warningPending.current || document.hidden || !document.hasFocus() ||
       document.fullscreenElement !== document.documentElement ||
       submitting ||
@@ -820,6 +1020,7 @@ function QuizContent({participantId}: {participantId: number}) {
   // Close the quiz session manually
 
   const handleCloseQuiz = async () => {
+    if (incident) return;
 
     if (
       closingRef.current ||
@@ -853,6 +1054,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
       }
 
+      if (sessionToken) { try { sessionStorage.removeItem(recoveryKey); } catch {} }
       if (document.fullscreenElement) {
         await document.exitFullscreen().catch(() => {});
       }
@@ -895,6 +1097,8 @@ function QuizContent({participantId}: {participantId: number}) {
       return;
     }
 
+    if (aiBlocked.current) { setError("Wait for AI monitoring to recover."); return; }
+    if (!cameraLive()) { setError("Reconnect camera before submitting."); return; }
     if (!isFullscreen || warningPending.current || document.hidden || !document.hasFocus() || document.fullscreenElement !== document.documentElement) {
       setFullscreenError("Enter fullscreen before submitting.");
       return;
@@ -956,6 +1160,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
       submissionCompleted.current = true;
 
+      try { sessionStorage.removeItem(recoveryKey); } catch {}
       setScore(submission.score);
 
       setSubmissionId(submission.id);
@@ -995,7 +1200,7 @@ function QuizContent({participantId}: {participantId: number}) {
     return <main className="p-8"><h1 className="text-xl font-bold">Account changed</h1><p>This quiz window is no longer valid. No new warning is issued for the account change.</p><button onClick={() => {window.close(); if (!window.closed) window.location.replace("/login");}}>Close window</button></main>;
   }
   if (terminated) {
-    return <main className="flex min-h-screen items-center justify-center bg-slate-900 p-6 text-white"><section role="alert" className="text-center"><h1 className="text-3xl font-bold text-red-400">Quiz Terminated!</h1><p className="mt-4">3 / 3 violations. Quiz automatically submitted. Closing window...</p></section></main>;
+    return <main className="flex min-h-screen items-center justify-center bg-slate-900 p-6 text-white"><section role="alert" className="text-center"><h1 className="text-3xl font-bold text-red-400">Quiz Terminated!</h1><p className="mt-4">{warning || "Security violation limit reached."} Quiz automatically submitted. Closing window...</p></section></main>;
   }
 
   // Authentication loading
@@ -1192,6 +1397,9 @@ function QuizContent({participantId}: {participantId: number}) {
   }
 
 
+  if (leaseConflict && !windowLease && contestAvailable) {
+    return <main className="flex min-h-screen items-center justify-center p-8"><section className="text-center"><h1 className="text-xl font-bold">Quiz already open</h1><p>Return to the original quiz window. If it closes, this window will retry automatically.</p><button className="mt-4 rounded bg-blue-600 p-3 text-white" onClick={() => {window.opener?.focus(); window.close();}}>Return to Contests</button></section></main>;
+  }
   // Block duplicate or invalid quiz sessions
 
   if (sessionError && contestStatus !== "ENDED") {
@@ -1223,9 +1431,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
           {sessionError === "Another quiz window is already active." && (
             <p className="mt-4 text-sm text-gray-600">
-              Close this duplicate window and return to your original quiz
-              using Alt + Tab or the browser tab bar. Your original quiz
-              session is not affected by this duplicate window.
+              An existing session is still registered. Retrying every 5 seconds. If the original window is open, return to it. Otherwise recovery will continue after its heartbeat expires.
             </p>
           )}
 
@@ -1270,6 +1476,21 @@ function QuizContent({participantId}: {participantId: number}) {
 
   }
 
+
+  if (contestAvailable && !cameraReady) {
+    return <main className="flex min-h-screen items-center justify-center bg-slate-900 p-6 text-white">
+      <section className="w-full max-w-lg rounded-xl bg-slate-800 p-8 text-center">
+        <h1 className="text-2xl font-bold">{hasEnteredFullscreen ? "Quiz Paused â€” Camera Unavailable" : "Camera Required"}</h1>
+        <p className="mt-4">Enable your webcam to continue. Camera frames are sent to the local AI service for object detection. No audio or permanent recording.</p>
+        <p className="mt-3">{contestStatus === "UPCOMING" ? "Starts in" : "Time remaining"}: {formatTime((contestStatus === "UPCOMING" ? timeUntilStart : remainingTime) ?? 0)}</p>
+        <p className="mt-3">Your answers are preserved while the camera is unavailable.</p>
+        {permissionBlocked && <div className="mt-4 rounded bg-slate-700 p-4 text-left text-sm"><p>1. Click the camera or site information icon beside the address.</p><p>2. Set Camera to Allow, or reset the blocked permission.</p><p>3. Return here and press Retry Camera Permission.</p></div>}
+        {cameraError && <p role="alert" className="mt-4 text-red-300">{cameraError}</p>}
+        <button disabled={cameraLoading || closing} onClick={() => void enableCamera()} className="mt-6 w-full rounded bg-blue-600 p-3 disabled:opacity-50">{cameraLoading ? "Connecting / checking video feed..." : permissionBlocked ? "Retry Camera Permission" : "Enable / Reconnect Camera"}</button>
+        <button disabled={closing} onClick={() => void handleCloseQuiz()} className="mt-3 w-full rounded border p-3">Back to Contests</button>
+      </section>
+    </main>;
+  }
 
   // Hide questions until the participant acknowledges the incident.
   if (contestAvailable && warning) {
@@ -1316,6 +1537,8 @@ function QuizContent({participantId}: {participantId: number}) {
             {formatTime((contestStatus === "UPCOMING" ? timeUntilStart : remainingTime) ?? 0)}
           </p>
           <p className="mt-3 text-sm text-green-400">Secure Quiz Session Active</p>
+          <video ref={cameraPreview} autoPlay muted playsInline className="mx-auto mt-4 w-48 rounded bg-black" />
+          <p className="text-sm text-green-400">Camera active</p>
           <ul className="mt-5 space-y-2 rounded-lg bg-slate-700 p-4 text-left text-sm">
             <li>Fullscreen mode is required.</li>
             <li>Only one quiz session is allowed.</li>
@@ -1345,7 +1568,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
   return (
 
-    <main className={`min-h-screen bg-gray-50 p-6 ${contestStatus === "ONGOING" && sessionToken ? "select-none" : ""}`}>
+    <main className={`min-h-screen bg-gray-50 p-6 pb-52 lg:pr-64 ${contestStatus === "ONGOING" && sessionToken ? "select-none" : ""}`}>
 
       <div className="mx-auto max-w-4xl">
 
@@ -1389,13 +1612,15 @@ function QuizContent({participantId}: {participantId: number}) {
 
           <div className="mb-5 rounded-lg bg-green-100 p-4 text-green-700">
 
-            Secure Quiz Session Active — {isFullscreen ? "Fullscreen Active" : "Fullscreen Inactive"} — Warnings: {violationCount} / 3
+            Secure Quiz Session Active â€” {isFullscreen ? "Fullscreen Active" : "Fullscreen Inactive"} â€” Warnings: {violationCount} / 3
 
           </div>
 
         )}
 
 
+        {contestStatus === "ONGOING" && aiPaused && <div role="alert" className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900 text-white p-8 text-center">Quiz paused. Waiting for AI verification. Keep your face visible. The timer continues.</div>}
+        {contestAvailable && cameraReady && <LiveAI enabled={contestStatus === "ONGOING" && isFullscreen && !!sessionToken && !warning && !closing && !accountChanged && !terminated && score === null} stream={cameraStream.current} onViolation={reportAI} onBlocked={updateAIBlocked} />}
         {/* Official contest timer */}
 
         <section className="mb-6 rounded-xl bg-white p-6 text-center shadow">
@@ -1492,12 +1717,13 @@ function QuizContent({participantId}: {participantId: number}) {
 
 
         {contestStatus === "ONGOING" && <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-40 grid grid-cols-2 content-around gap-12 overflow-hidden opacity-20 select-none">
-          {Array.from({length: 8}, (_, i) => <div key={i} className="rotate-[-20deg] text-center text-sm font-bold text-slate-700">{user.email} · Contest {contestId}<br />{serverNowMs !== null ? new Date(serverNowMs).toISOString() : ""}</div>)}
+          {Array.from({length: 8}, (_, i) => <div key={i} className="rotate-[-20deg] text-center text-sm font-bold text-slate-700">{user.email} Â· Contest {contestId}<br />{serverNowMs !== null ? new Date(serverNowMs).toISOString() : ""}</div>)}
         </div>}
         {/* Quiz questions */}
 
         {contestStatus === "ONGOING" &&
           isFullscreen &&
+          cameraReady &&
           sessionToken && (
 
           <>
@@ -1702,7 +1928,7 @@ export default function ParticipantQuizPage() {
 
   return (
     <Suspense fallback={<main className="p-8">Loading quiz...</main>}>
-      <QuizContent key={params.contestId} participantId={user.id} />
+      <QuizContent key={`${params.contestId}-${user.id}`} participantId={user.id} />
     </Suspense>
   );
 }

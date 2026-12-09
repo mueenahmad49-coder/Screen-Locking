@@ -241,3 +241,19 @@ Thumbs.db
 # Local testing files
 backend/cookies.txt
 backend/response.txt
+
+# AI Proctoring local files
+ai_proctoring/*.pt
+ai-proctoring-backup-*/
+ai-enforcement-backup-*/
+
+# Local IDE settings
+.vscode/
+FYP.code-workspace
+
+# Local installers and temporary files
+install_live_ai.py
+backend/install_ai_enforcement.py
+quiz-camera-current.txt
+quiz-camera-updated.txt
+quiz-session-recovery.txt
