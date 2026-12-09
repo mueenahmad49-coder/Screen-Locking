@@ -30,6 +30,7 @@ export interface QuizSessionResponse {
     session_token: string;
     heartbeat_interval: number;
     session_timeout: number;
+    violation_count: number;
 }
 
 
@@ -64,13 +65,15 @@ export async function createQuizQuestion(
 // Start Quiz Session
 
 export async function startQuizSession(
-    contestId: number
+    contestId: number,
+    participantId: number
 ): Promise<QuizSessionResponse> {
 
     return apiRequest<QuizSessionResponse>(
         `/quizzes/contests/${contestId}/session/start/`,
         {
             method: "POST",
+            body: JSON.stringify({participant_id: participantId}),
         }
     );
 }
@@ -212,4 +215,13 @@ export async function getQuizSubmissionAnswers(
     return apiRequest<QuizAnswerResult[]>(
         `/quizzes/submissions/${submissionId}/answers/`
     );
+}
+
+
+export async function reportQuizViolation(contestId: number, sessionToken: string,
+    eventId: string, reason: string, answers: {question_id: number; selected_option_id: number}[]) {
+    return apiRequest<{violation_count: number; terminated: boolean; result: QuizSubmission | null}>(
+        `/quizzes/contests/${contestId}/session/violation/`, {
+            method: "POST", body: JSON.stringify({session_token: sessionToken, event_id: eventId, reason, answers}),
+        });
 }

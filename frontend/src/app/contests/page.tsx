@@ -25,7 +25,7 @@ export default function ContestsPage() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
-  const quizWindows = useRef<Record<number, Window>>({});
+  const quizWindows = useRef<Record<string, Window>>({});
   const isAdmin = user?.role === "ADMIN";
 
   const loadContests = useCallback(async () => {
@@ -88,7 +88,9 @@ function openQuizWindow(contestId: number) {
   setError("");
   setSuccess("");
 
-  const existingWindow = quizWindows.current[contestId];
+  if (!user || user.role !== "PARTICIPANT") return;
+  const popupName = `secureQuiz_${user.id}_${contestId}`;
+  const existingWindow = quizWindows.current[popupName];
 
   if (existingWindow && !existingWindow.closed) {
     setSuccess(
@@ -104,7 +106,7 @@ function openQuizWindow(contestId: number) {
 
   const quizWindow = window.open(
     "",
-    `secureQuiz_${contestId}`,
+    popupName,
     `popup=yes,width=${width},height=${height},left=0,top=0,resizable=yes,scrollbars=yes`
   );
 
@@ -115,7 +117,7 @@ function openQuizWindow(contestId: number) {
     return;
   }
 
-  quizWindows.current[contestId] = quizWindow;
+  quizWindows.current[popupName] = quizWindow;
 
   if (quizWindow.location.href === "about:blank") {
     quizWindow.location.replace(

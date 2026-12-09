@@ -139,7 +139,7 @@ class QuizSubmissionCreateSerializer(serializers.Serializer):
 
     def validate_answers(self, value):
 
-        if not value:
+        if not value and not self.context.get("allow_partial_answers", False):
             raise serializers.ValidationError(
                 "At least one answer is required."
             )
@@ -160,7 +160,7 @@ class QuizSubmissionCreateSerializer(serializers.Serializer):
             ).prefetch_related("options")
         }
 
-        if set(question_ids) != set(questions.keys()):
+        if not self.context.get("allow_partial_answers", False) and set(question_ids) != set(questions.keys()):
             raise serializers.ValidationError(
                 "You must answer every question in the contest exactly once."
             )
@@ -286,3 +286,8 @@ class QuizAnswerResultSerializer(serializers.ModelSerializer):
 class QuizSessionTokenSerializer(serializers.Serializer):
 
     session_token = serializers.UUIDField()
+
+class QuizViolationSerializer(QuizSessionTokenSerializer):
+    event_id = serializers.UUIDField()
+    reason = serializers.CharField(max_length=200)
+    answers = QuizAnswerInputSerializer(many=True)

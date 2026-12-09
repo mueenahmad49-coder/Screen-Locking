@@ -21,6 +21,7 @@ import {
   startQuizSession,
   sendQuizHeartbeat,
   endQuizSession,
+  reportQuizViolation,
   type QuizAnswerResult,
   type ContestTiming,
   type QuizSessionResponse,
@@ -51,7 +52,7 @@ function formatTime(milliseconds: number): string {
 }
 
 
-function QuizContent() {
+function QuizContent({participantId}: {participantId: number}) {
 
   const params = useParams<{ contestId: string }>();
 
@@ -60,7 +61,7 @@ function QuizContent() {
   const { user, loading: authLoading } = useAuth();
 
   const isParticipant =
-    !authLoading && user?.role === "PARTICIPANT";
+    !authLoading && user?.role === "PARTICIPANT" && user.id === participantId;
 
 
   const [questions, setQuestions] =
@@ -113,6 +114,48 @@ function QuizContent() {
     useState(true);
 
   const [closing, setClosing] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [hasEnteredFullscreen, setHasEnteredFullscreen] = useState(false);
+  const [fullscreenError, setFullscreenError] = useState("");
+  const [enteringFullscreen, setEnteringFullscreen] = useState(false);
+  const [violationCount, setViolationCount] = useState(0);
+  const [warning, setWarning] = useState("");
+  const warningPending = useRef(false);
+  const [incident, setIncident] = useState<{id: string; reason: string; answers: {question_id: number; selected_option_id: number}[]} | null>(null);
+  const [reportError, setReportError] = useState("");
+  const [terminated, setTerminated] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const answersRef = useRef(answers);
+  useEffect(() => { answersRef.current = answers; }, [answers]);
+  const confirmingClose = useRef(false);
+
+  useEffect(() => {
+    const updateFullscreen = () => {
+      const active = document.fullscreenElement === document.documentElement;
+      setIsFullscreen(active);
+      if (active) setHasEnteredFullscreen(true);
+    };
+    document.addEventListener("fullscreenchange", updateFullscreen);
+    return () => document.removeEventListener("fullscreenchange", updateFullscreen);
+  }, []);
+
+  const enterFullscreen = async () => {
+    setFullscreenError("");
+    setEnteringFullscreen(true);
+    try {
+      if (!document.fullscreenEnabled || !document.documentElement.requestFullscreen) {
+        throw new Error("Fullscreen is unavailable. Please use a supported browser.");
+      }
+      await document.documentElement.requestFullscreen();
+      const active = document.fullscreenElement === document.documentElement;
+      setIsFullscreen(active);
+      if (active) setHasEnteredFullscreen(true);
+    } catch (err) {
+      setFullscreenError(err instanceof Error ? err.message : "Unable to enter fullscreen. Please try again.");
+    } finally {
+      setEnteringFullscreen(false);
+    }
+  };
 
 
   const sessionRequest = useRef<
@@ -126,6 +169,25 @@ function QuizContent() {
   const submissionInProgress = useRef(false);
 
   const closingRef = useRef(false);
+  const authEpoch = useRef<string | null>(null);
+  const accountInvalid = useRef(false);
+  const [accountChanged, setAccountChanged] = useState(false);
+  useEffect(() => {
+    authEpoch.current = localStorage.getItem("contest-platform-auth-change");
+    const invalidate = (event: StorageEvent) => {
+      if (event.key !== "contest-platform-auth-change") return;
+      accountInvalid.current = true;
+      closingRef.current = true;
+      setAccountChanged(true);
+      setIncident(null);
+      setSessionToken(null);
+    };
+    window.addEventListener("storage", invalidate);
+    return () => window.removeEventListener("storage", invalidate);
+  }, []);
+  const identityValid = () => !accountInvalid.current &&
+    localStorage.getItem("contest-platform-auth-change") === authEpoch.current;
+
 
 
   // Synchronize official contest time
@@ -300,11 +362,163 @@ function QuizContent() {
     contestStatus === "ONGOING";
 
 
+  // Monitor one incident until the participant explicitly resumes.
+  useEffect(() => {
+    if (!isParticipant || !sessionToken || !hasEnteredFullscreen ||
+        contestStatus !== "ONGOING" || score !== null || sessionError) return;
+
+    const report = (reason: string) => {
+      if (!identityValid() || warningPending.current || closingRef.current || confirmingClose.current ||
+          submissionCompleted.current || submissionInProgress.current) return;
+      warningPending.current = true;
+      setIncident({id: crypto.randomUUID(), reason, answers: Object.entries(answersRef.current).map(([id, option]) => ({question_id: Number(id), selected_option_id: option}))});
+      setWarning(reason);
+    };
+    const onBlur = () => report("Quiz window lost focus.");
+    const onVisibility = () => {
+      if (document.hidden) report("Quiz tab became hidden.");
+    };
+    const onFullscreen = () => {
+      if (document.fullscreenElement !== document.documentElement)
+        report("Fullscreen mode was exited.");
+    };
+    const onKey = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      if (key === "printscreen" || (event.metaKey && event.shiftKey && key === "s")) {
+        if (event.cancelable) event.preventDefault();
+        report("Screenshot shortcut detected.");
+        return;
+      }
+      const modifier = event.ctrlKey || event.metaKey;
+      const clipboardKeys: Record<string, string> = {
+        c: "Copy", v: "Paste", x: "Cut", a: "Select all",
+      };
+      let reason = "";
+      if (modifier && Object.prototype.hasOwnProperty.call(clipboardKeys, key)) {
+        reason = `${clipboardKeys[key]} shortcut detected.`;
+      } else if (key === "f12" || (modifier && event.shiftKey && ["i", "j", "c"].includes(key))) {
+        reason = "Developer tools shortcut detected.";
+      } else if (modifier && key === "u") {
+        reason = "View source shortcut detected.";
+      } else if (modifier && key === "p") {
+        reason = "Print shortcut detected.";
+      } else if (modifier && key === "s") {
+        reason = "Save page shortcut detected.";
+      } else if (key === "insert" && (event.ctrlKey || event.shiftKey)) {
+        reason = "Clipboard shortcut detected.";
+      } else if (key === "delete" && event.shiftKey) {
+        reason = "Cut shortcut detected.";
+      }
+      if (reason) {
+        if (event.cancelable) event.preventDefault();
+        if (!event.repeat) report(reason);
+        return;
+      }
+      const restricted = (modifier && (key === "tab" || key === "t" ||
+        key === "n" || key === "w" || key === "pageup" || key === "pagedown" ||
+        /^[1-9]$/.test(key))) || (event.altKey && key === "tab");
+      if (!restricted) return;
+      if (event.cancelable) event.preventDefault();
+      report("Restricted window or tab shortcut detected.");
+    };
+    const blockedEvents: Record<string, string> = {
+      copy: "Copy attempt detected.",
+      paste: "Paste attempt detected.",
+      cut: "Cut attempt detected.",
+      contextmenu: "Right-click or context menu attempt detected.",
+      dragstart: "Drag attempt detected.",
+      drop: "Drop attempt detected.",
+    };
+    const onBlockedAction = (event: Event) => {
+      if (event.cancelable) event.preventDefault();
+      report(blockedEvents[event.type]);
+    };
+    // Prevent selection silently: ordinary clicks must not count as violations.
+    const onSelect = (event: Event) => {
+      if (event.cancelable) event.preventDefault();
+    };
+    const onDragOver = (event: Event) => {
+      if (event.cancelable) event.preventDefault();
+    };
+    for (const type of Object.keys(blockedEvents)) {
+      document.addEventListener(type, onBlockedAction, true);
+    }
+    document.addEventListener("selectstart", onSelect, true);
+    document.addEventListener("dragover", onDragOver, true);
+    window.getSelection()?.removeAllRanges();
+    window.addEventListener("blur", onBlur);
+    document.addEventListener("visibilitychange", onVisibility);
+    document.addEventListener("fullscreenchange", onFullscreen);
+    window.addEventListener("keydown", onKey, true);
+    const onKeyUp = (event: KeyboardEvent) => { if (event.key.toLowerCase() === "printscreen") onKey(event); };
+    window.addEventListener("keyup", onKeyUp, true);
+    if (document.hidden || !document.hasFocus()) onBlur();
+    return () => {
+      for (const type of Object.keys(blockedEvents)) {
+        document.removeEventListener(type, onBlockedAction, true);
+      }
+      document.removeEventListener("selectstart", onSelect, true);
+      document.removeEventListener("dragover", onDragOver, true);
+      window.removeEventListener("blur", onBlur);
+      document.removeEventListener("visibilitychange", onVisibility);
+      document.removeEventListener("fullscreenchange", onFullscreen);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("keyup", onKeyUp, true);
+    };
+  }, [isParticipant, sessionToken, hasEnteredFullscreen, contestStatus, score, sessionError]);
+
+  useEffect(() => {
+    if (!incident || !sessionToken || !isParticipant || !identityValid()) return;
+    let cancelled = false;
+    const send = async () => {
+      setReportError("");
+      try {
+        const response = await reportQuizViolation(contestId, sessionToken, incident.id, incident.reason, incident.answers);
+        if (cancelled) return;
+        setViolationCount(response.violation_count);
+        if (response.terminated) {
+          submissionCompleted.current = true;
+          setTerminated(true);
+          setSessionToken(null);
+          if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
+        }
+        setIncident(null);
+      } catch (err) {
+        if (!cancelled) setReportError(err instanceof Error ? err.message : "Unable to record violation. Retry required.");
+      }
+    };
+    void send();
+    return () => { cancelled = true; };
+  }, [incident, sessionToken, contestId, retry, isParticipant]);
+
+  useEffect(() => {
+    if (!terminated) return;
+    const timer = window.setTimeout(() => { window.close(); if (!window.closed) window.location.replace("/contests"); }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [terminated]);
+
+  const resumeQuiz = async () => {
+    if (incident || terminated) return;
+    setFullscreenError("");
+    if (document.hidden || !document.hasFocus()) {
+      setFullscreenError("Return focus to the quiz window first.");
+      return;
+    }
+    if (document.fullscreenElement !== document.documentElement) {
+      await enterFullscreen();
+    }
+    if (document.fullscreenElement === document.documentElement &&
+        document.hasFocus() && !document.hidden) {
+      warningPending.current = false;
+      setWarning("");
+    }
+  };
+
   // Start a single active quiz session
 
   useEffect(() => {
 
-    if (!isParticipant || !contestAvailable) {
+    if (!isParticipant || !contestAvailable || !identityValid()) {
       return;
     }
 
@@ -313,7 +527,7 @@ function QuizContent() {
     if (!sessionRequest.current) {
 
       sessionRequest.current =
-        startQuizSession(contestId);
+        startQuizSession(contestId, participantId);
 
     }
 
@@ -327,6 +541,7 @@ function QuizContent() {
         }
 
         setSessionToken(data.session_token);
+        setViolationCount(data.violation_count);
 
         setHeartbeatInterval(
           data.heartbeat_interval
@@ -363,6 +578,7 @@ function QuizContent() {
     contestId,
     isParticipant,
     contestAvailable,
+    participantId,
   ]);
 
 
@@ -387,7 +603,8 @@ function QuizContent() {
     const heartbeat = async () => {
 
       if (
-        heartbeatRunning ||
+        !identityValid() || heartbeatRunning ||
+        warningPending.current && incident !== null ||
         submissionCompleted.current ||
         submissionInProgress.current ||
         closingRef.current
@@ -464,6 +681,7 @@ function QuizContent() {
     contestId,
     sessionToken,
     heartbeatInterval,
+    incident,
     contestAvailable,
     isParticipant,
     score,
@@ -502,7 +720,7 @@ function QuizContent() {
 
   const loadQuestions = useCallback(async () => {
 
-    if (!sessionToken) {
+    if (!sessionToken || !isFullscreen || warningPending.current || document.hidden || !document.hasFocus() || document.fullscreenElement !== document.documentElement) {
       return;
     }
 
@@ -531,7 +749,7 @@ function QuizContent() {
 
     }
 
-  }, [contestId, sessionToken]);
+  }, [contestId, sessionToken, isFullscreen]);
 
 
   useEffect(() => {
@@ -540,6 +758,8 @@ function QuizContent() {
       contestStatus !== "ONGOING" ||
       !sessionToken ||
       !isParticipant ||
+      !isFullscreen ||
+      warning ||
       questionsRequested.current
     ) {
       return;
@@ -547,6 +767,7 @@ function QuizContent() {
 
     const requestTimer = window.setTimeout(() => {
 
+      if (document.fullscreenElement !== document.documentElement || warningPending.current || document.hidden || !document.hasFocus()) return;
       questionsRequested.current = true;
 
       void loadQuestions();
@@ -563,6 +784,8 @@ function QuizContent() {
     contestStatus,
     sessionToken,
     isParticipant,
+    isFullscreen,
+    warning,
     loadQuestions,
   ]);
 
@@ -577,6 +800,9 @@ function QuizContent() {
     if (
       contestStatus !== "ONGOING" ||
       !sessionToken ||
+      !isFullscreen ||
+      warningPending.current || document.hidden || !document.hasFocus() ||
+      document.fullscreenElement !== document.documentElement ||
       submitting ||
       closing
     ) {
@@ -602,14 +828,11 @@ function QuizContent() {
       return;
     }
 
-    if (
-      score === null &&
-      sessionToken &&
-      !window.confirm(
-        "Leave this quiz? Your unsaved answers will be lost."
-      )
-    ) {
-      return;
+    if (score === null && sessionToken) {
+      confirmingClose.current = true;
+      const confirmed = window.confirm("Leave this quiz? Your unsaved answers will be lost.");
+      confirmingClose.current = false;
+      if (!confirmed) return;
     }
 
     closingRef.current = true;
@@ -630,6 +853,9 @@ function QuizContent() {
 
       }
 
+      if (document.fullscreenElement) {
+        await document.exitFullscreen().catch(() => {});
+      }
       window.close();
 
       if (!window.closed) {
@@ -666,6 +892,11 @@ function QuizContent() {
       submissionCompleted.current ||
       closingRef.current
     ) {
+      return;
+    }
+
+    if (!isFullscreen || warningPending.current || document.hidden || !document.hasFocus() || document.fullscreenElement !== document.documentElement) {
+      setFullscreenError("Enter fullscreen before submitting.");
       return;
     }
 
@@ -730,6 +961,9 @@ function QuizContent() {
       setSubmissionId(submission.id);
 
       setSessionToken(null);
+      if (document.fullscreenElement) {
+        await document.exitFullscreen().catch(() => {});
+      }
 
       const answerResults =
         await getQuizSubmissionAnswers(
@@ -756,6 +990,13 @@ function QuizContent() {
 
   };
 
+
+  if (accountChanged || (!authLoading && user?.id !== participantId)) {
+    return <main className="p-8"><h1 className="text-xl font-bold">Account changed</h1><p>This quiz window is no longer valid. No new warning is issued for the account change.</p><button onClick={() => {window.close(); if (!window.closed) window.location.replace("/login");}}>Close window</button></main>;
+  }
+  if (terminated) {
+    return <main className="flex min-h-screen items-center justify-center bg-slate-900 p-6 text-white"><section role="alert" className="text-center"><h1 className="text-3xl font-bold text-red-400">Quiz Terminated!</h1><p className="mt-4">3 / 3 violations. Quiz automatically submitted. Closing window...</p></section></main>;
+  }
 
   // Authentication loading
 
@@ -1030,11 +1271,81 @@ function QuizContent() {
   }
 
 
+  // Hide questions until the participant acknowledges the incident.
+  if (contestAvailable && warning) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-slate-900 p-6 text-white">
+        <section role="alert" className="w-full max-w-lg rounded-xl bg-slate-800 p-8 text-center shadow">
+          <h1 className="text-3xl font-bold text-red-400">Security Warning!</h1>
+          <p className="mt-4">{warning}</p>
+          <p className="mt-2 text-slate-300">Restricted actions are not allowed during the contest.</p>
+          <p className="mt-5 text-sm">Violation Count</p>
+          <p className="text-4xl font-bold text-red-400">{violationCount} / 3</p>
+          <p className="mt-5 text-sm">Time Remaining</p>
+          <p className="text-2xl font-bold tabular-nums">{formatTime(remainingTime ?? 0)}</p>
+          <p className="mt-3 text-sm text-slate-300">Your selected answers are preserved. The timer continues.</p>
+          {fullscreenError && <p className="mt-3 text-red-300">{fullscreenError}</p>}
+          {incident && <p className="mt-3">{reportError || "Recording violation..."}</p>}
+          {incident && reportError && <button onClick={() => setRetry(n => n + 1)} className="mt-3 rounded bg-red-700 px-4 py-2">Retry recording</button>}
+          <button type="button" onClick={() => void resumeQuiz()} disabled={enteringFullscreen || closing || submitting || !!incident}
+            className="mt-6 w-full rounded-lg bg-blue-600 px-5 py-3 font-semibold disabled:opacity-50">Resume Quiz</button>
+          <button type="button" onClick={() => void handleCloseQuiz()} disabled={closing || submitting || enteringFullscreen || !!incident}
+            className="mt-3 w-full rounded-lg border border-slate-500 px-5 py-3 disabled:opacity-50">Back to Contests</button>
+        </section>
+      </main>
+    );
+  }
+
+  // Require fullscreen before displaying questions; keep session and timer alive.
+  if (contestAvailable && !isFullscreen) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-slate-900 p-6 text-white">
+        <section className="w-full max-w-lg rounded-xl bg-slate-800 p-8 text-center shadow">
+          <h1 className="text-2xl font-bold">
+            {hasEnteredFullscreen ? "Fullscreen Required" : "Secure Quiz Environment"}
+          </h1>
+          <p className="mt-4 text-slate-300">
+            {hasEnteredFullscreen
+              ? "Return to fullscreen to continue. Your selected answers are preserved."
+              : "You must enter fullscreen mode to attempt this quiz."}
+          </p>
+          <p className="mt-5 text-sm text-slate-300">
+            {contestStatus === "UPCOMING" ? "Contest Starts In" : "Time Remaining"}
+          </p>
+          <p className="mt-2 text-3xl font-bold tabular-nums">
+            {formatTime((contestStatus === "UPCOMING" ? timeUntilStart : remainingTime) ?? 0)}
+          </p>
+          <p className="mt-3 text-sm text-green-400">Secure Quiz Session Active</p>
+          <ul className="mt-5 space-y-2 rounded-lg bg-slate-700 p-4 text-left text-sm">
+            <li>Fullscreen mode is required.</li>
+            <li>Only one quiz session is allowed.</li>
+            <li>Do not leave the quiz window.</li>
+            <li>Copy, paste, cut, right-click, drag and restricted shortcuts are prohibited.</li>
+            <li>Three recorded violations automatically submit and close your quiz.</li>
+            <li>Submit before the official deadline.</li>
+          </ul>
+          {(fullscreenError || error) && (
+            <p role="alert" className="mt-4 text-sm text-red-300">{fullscreenError || error}</p>
+          )}
+          <button type="button" onClick={() => void enterFullscreen()}
+            disabled={enteringFullscreen || closing || submitting}
+            className="mt-6 w-full rounded-lg bg-blue-600 px-5 py-3 font-semibold hover:bg-blue-700 disabled:opacity-50">
+            {enteringFullscreen ? "Entering fullscreen..." : hasEnteredFullscreen ? "Return to Fullscreen" : "Enter Fullscreen & Start Quiz"}
+          </button>
+          <button type="button" onClick={() => void handleCloseQuiz()} disabled={closing || submitting || enteringFullscreen}
+            className="mt-3 w-full rounded-lg border border-slate-500 px-5 py-3 disabled:opacity-50">
+            {closing ? "Closing..." : "Back to Contests"}
+          </button>
+        </section>
+      </main>
+    );
+  }
+
   // Main quiz interface
 
   return (
 
-    <main className="min-h-screen bg-gray-50 p-6">
+    <main className={`min-h-screen bg-gray-50 p-6 ${contestStatus === "ONGOING" && sessionToken ? "select-none" : ""}`}>
 
       <div className="mx-auto max-w-4xl">
 
@@ -1078,7 +1389,7 @@ function QuizContent() {
 
           <div className="mb-5 rounded-lg bg-green-100 p-4 text-green-700">
 
-            Secure Quiz Session Active
+            Secure Quiz Session Active — {isFullscreen ? "Fullscreen Active" : "Fullscreen Inactive"} — Warnings: {violationCount} / 3
 
           </div>
 
@@ -1180,9 +1491,13 @@ function QuizContent() {
         )}
 
 
+        {contestStatus === "ONGOING" && <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-40 grid grid-cols-2 content-around gap-12 overflow-hidden opacity-20 select-none">
+          {Array.from({length: 8}, (_, i) => <div key={i} className="rotate-[-20deg] text-center text-sm font-bold text-slate-700">{user.email} · Contest {contestId}<br />{serverNowMs !== null ? new Date(serverNowMs).toISOString() : ""}</div>)}
+        </div>}
         {/* Quiz questions */}
 
         {contestStatus === "ONGOING" &&
+          isFullscreen &&
           sessionToken && (
 
           <>
@@ -1348,29 +1663,32 @@ function QuizContent() {
 
 export default function ParticipantQuizPage() {
   const params = useParams<{ contestId: string }>();
+  const {user, loading: authLoading} = useAuth();
   const [popupAllowed, setPopupAllowed] = useState<boolean | null>(null);
 
   useEffect(() => {
+    if (authLoading) return;
     let allowed = false;
     try {
       allowed = Boolean(
         window.opener &&
         !window.opener.closed &&
         window.opener.location.origin === window.location.origin &&
-        window.name === `secureQuiz_${Number(params.contestId)}`
+        user?.role === "PARTICIPANT" &&
+        window.name === `secureQuiz_${user.id}_${Number(params.contestId)}`
       );
     } catch {
       allowed = false;
     }
     const timer = window.setTimeout(() => setPopupAllowed(allowed), 0);
     return () => window.clearTimeout(timer);
-  }, [params.contestId]);
+  }, [params.contestId, user?.id, user?.role, authLoading]);
 
-  if (popupAllowed === null) {
+  if (authLoading || popupAllowed === null) {
     return <main className="p-8">Validating quiz window...</main>;
   }
 
-  if (!popupAllowed) {
+  if (!popupAllowed || !user || user.role !== "PARTICIPANT") {
     return (
       <main className="flex min-h-screen items-center justify-center bg-gray-100 p-6">
         <div className="w-full max-w-lg rounded-xl bg-white p-8 text-center shadow">
@@ -1384,7 +1702,7 @@ export default function ParticipantQuizPage() {
 
   return (
     <Suspense fallback={<main className="p-8">Loading quiz...</main>}>
-      <QuizContent key={params.contestId} />
+      <QuizContent key={params.contestId} participantId={user.id} />
     </Suspense>
   );
 }

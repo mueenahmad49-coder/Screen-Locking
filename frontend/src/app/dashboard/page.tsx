@@ -90,23 +90,27 @@ export default function DashboardPage() {
                 </p>
               </Link>
 
-              <div className="rounded-xl bg-white p-6 shadow-sm">
+              <Link href="/admin/monitoring?view=registrations" className={cardClass}>
                 <h4 className="text-lg font-semibold">
                   Registrations
                 </h4>
                 <p className="mt-2 text-sm text-slate-600">
                   View participants registered for contests.
                 </p>
-              </div>
+              </Link>
 
-              <div className="rounded-xl bg-white p-6 shadow-sm">
+              <Link href="/admin/monitoring?view=submissions" className={cardClass}>
                 <h4 className="text-lg font-semibold">
                   Quiz Submissions
                 </h4>
                 <p className="mt-2 text-sm text-slate-600">
                   Review participants&apos; quiz submissions and scores.
                 </p>
-              </div>
+              </Link>
+              <Link href="/admin/monitoring" className={cardClass}>
+                <h4 className="text-lg font-semibold">Security Logs</h4>
+                <p className="mt-2 text-sm text-slate-600">Monitor quiz sessions and security violations.</p>
+              </Link>
             </div>
           </section>
         ) : (
@@ -152,6 +156,10 @@ export default function DashboardPage() {
                 </p>
               </Link>
 
+              <Link href="/security-history" className={cardClass}>
+                <h4 className="text-lg font-semibold text-slate-900">My Security History</h4>
+                <p className="mt-2 text-sm text-slate-600">View your quiz warnings and violations.</p>
+              </Link>
               <Link href="/profile" className={cardClass}>
                 <h4 className="text-lg font-semibold text-slate-900">
                   My Profile

@@ -1,0 +1,61 @@
+﻿"use client";
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useAuth } from "@/app/hooks/use-auth";
+import { apiRequest } from "@/app/services/api";
+
+type Registration = {id:number; contest_id:number; title:string; registered_at:string; start_time:string; end_time:string; status:string};
+type Submission = {id:number; contest_id:number; title:string; score:number; submitted_at:string; submission_type:string};
+type Violation = {id:number; contest_id:number; title:string; reason:string; time:string};
+type Data = {registrations:Registration[]; submissions:Submission[]; violations:Violation[]};
+type Answer = {question:number; question_text:string; selected_option_text:string; is_correct:boolean; marks:number};
+type Mode = "profile" | "registrations" | "submissions" | "security";
+const date = (value:string) => new Date(value).toLocaleString();
+const panel = "rounded-xl bg-white p-5 shadow-sm";
+export default function ParticipantPage({mode}:{mode:Mode}) {
+  const {user, loading} = useAuth();
+  const [data,setData] = useState<Data|null>(null);
+  const [error,setError] = useState("");
+  const [reload,setReload] = useState(0);
+  const [refreshing,setRefreshing] = useState(true);
+  const [lastUpdated,setLastUpdated] = useState("");
+  const [expanded,setExpanded] = useState<number|null>(null);
+  const [answers,setAnswers] = useState<Answer[]|null>(null);
+  const [answerError,setAnswerError] = useState("");
+  useEffect(() => {
+    if (loading || user?.role !== "PARTICIPANT" || mode === "profile") return;
+    let cancelled = false;
+    setRefreshing(true);
+    apiRequest<Data>("/quizzes/participant/dashboard/", {cache:"no-store"}).then(value => {if(!cancelled){setData(value);setError("");setLastUpdated(new Date().toLocaleTimeString());}}).catch(err => {if(!cancelled)setError(err instanceof Error?err.message:"Unable to load data.");}).finally(()=>{if(!cancelled)setRefreshing(false);});
+    return () => {cancelled=true;};
+  },[loading,user?.id,user?.role,mode,reload]);
+  useEffect(() => {
+    if(expanded===null || user?.role!=="PARTICIPANT") return;
+    let cancelled=false;
+    apiRequest<Answer[]>(`/quizzes/participant/submissions/${expanded}/answers/`, {cache:"no-store"}).then(value=>{if(!cancelled)setAnswers(value);}).catch(err=>{if(!cancelled)setAnswerError(err instanceof Error?err.message:"Unable to load answers.");});
+    return ()=>{cancelled=true;};
+  },[expanded,user?.id,user?.role,reload]);
+  if(loading) return <main className="p-8">Loading...</main>;
+  if(!user || user.role!=="PARTICIPANT") return <main className="p-8">Participant access required. <Link className="text-blue-700 underline" href="/dashboard">Back to dashboard</Link></main>;
+  const title = {profile:"My Profile",registrations:"My Registrations",submissions:"My Submissions & Results",security:"My Security History"}[mode];
+  return <main className="min-h-screen bg-slate-100 p-6 text-slate-900"><div className="mx-auto max-w-5xl space-y-5">
+    <Link href="/dashboard" className="text-blue-700 font-semibold">Back to Dashboard</Link>
+    <h1 className="text-3xl font-bold">{title}</h1>
+    {mode==="profile" ? <section className={panel}><dl className="grid gap-4 sm:grid-cols-2">{[["Account ID",user.id],["First name",user.first_name],["Last name",user.last_name],["Email",user.email],["Role",user.role],["Joined",date(user.date_joined)]].map(([label,value])=><div key={label}><dt className="text-sm text-slate-500">{label}</dt><dd className="font-semibold break-all">{value}</dd></div>)}</dl></section> : <>
+    <div className="flex items-center gap-4">
+      <button type="button" disabled={refreshing} className="rounded bg-blue-700 px-4 py-2 text-white hover:bg-blue-800 disabled:opacity-50" onClick={()=>{setRefreshing(true);setError("");setAnswerError("");setReload(n=>n+1);}}>
+        {refreshing?"Refreshing...":"Refresh"}
+      </button>
+      <span role="status" className="text-sm text-slate-600">
+        {refreshing?"Fetching latest records...":error?"Refresh failed":lastUpdated?"Last updated: "+lastUpdated:""}
+      </span>
+    </div>
+    {error && <p role="alert" className="text-red-700">{error}</p>}
+    {!data && !error && <p>Loading records...</p>}
+    {data && mode==="registrations" && <>{data.registrations.length===0 && <p>No registered contests yet.</p>}{data.registrations.map(r=><section key={r.id} className={panel}><h2 className="text-xl font-bold">{r.title}</h2><p>Status: {r.status!=="PUBLISHED"?r.status:Date.now()<Date.parse(r.start_time)?"Upcoming":Date.now()>=Date.parse(r.end_time)?"Ended":"Ongoing"}</p><p>Registered: {date(r.registered_at)}</p><p>Starts: {date(r.start_time)}</p><p>Ends: {date(r.end_time)}</p></section>)}<Link href="/contests" className="inline-block rounded bg-blue-700 px-4 py-2 text-white">Open Available Contests</Link></>}
+    {data && mode==="submissions" && <>{data.submissions.length===0 && <p>No quiz submissions yet.</p>}{data.submissions.map(s=><section key={s.id} className={panel}><h2 className="text-xl font-bold">{s.title}</h2><p className="text-2xl font-bold text-blue-700">Score: {s.score}</p><p>Submitted: {date(s.submitted_at)}</p><p>Type: {s.submission_type}</p><button className="mt-3 text-blue-700 underline" onClick={()=>{setAnswers(null);setAnswerError("");setExpanded(expanded===s.id?null:s.id);}}>{expanded===s.id?"Hide answers":"View answer breakdown"}</button>{expanded===s.id && <div className="mt-4 space-y-3">{answerError && <p className="text-red-700">{answerError}</p>}{!answers&&!answerError&&<p>Loading answers...</p>}{answers?.length===0&&<p>No answered questions recorded.</p>}{answers?.map(a=><div key={a.question} className="rounded border p-3"><p className="font-semibold">{a.question_text}</p><p>Your answer: {a.selected_option_text}</p><p className={a.is_correct?"text-green-700":"text-red-700"}>{a.is_correct?"Correct":"Incorrect"} — Marks: {a.marks}</p></div>)}</div>}</section>)}</>}
+    {data && mode==="security" && <><p className="font-semibold">Total recorded violations: {data.violations.length}</p>{data.violations.length===0&&<p>No security violations recorded.</p>}{data.violations.map(v=><section key={v.id} className={panel}><h2 className="font-bold">{v.title}</h2><p className="text-red-700">{v.reason}</p><p className="text-sm text-slate-600">{date(v.time)}</p></section>)}</>}
+    </>}
+  </div></main>;
+}
+

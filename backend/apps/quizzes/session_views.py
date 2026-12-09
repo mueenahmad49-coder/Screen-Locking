@@ -15,8 +15,9 @@ from apps.contests.models import Contest
 from apps.registrations.models import Registration
 from apps.registrations.permissions import IsParticipant
 
-from .models import QuizSession, QuizSubmission
-from .serializers import QuizSessionTokenSerializer
+from .models import QuizSession, QuizSubmission, QuizViolation
+from .serializers import (QuizSessionTokenSerializer, QuizViolationSerializer,
+    QuizSubmissionCreateSerializer, QuizSubmissionResultSerializer)
 
 
 SESSION_TIMEOUT = 90
@@ -30,6 +31,10 @@ class QuizSessionStartView(APIView):
     ]
 
     def post(self, request, contest_id):
+        # Never start a quiz under a different cookie-authenticated account.
+        expected = request.data.get("participant_id")
+        if type(expected) is not int or expected != request.user.pk:
+            raise PermissionDenied("Account changed. Reopen the quiz from your dashboard.")
 
         contest = get_object_or_404(
             Contest,
@@ -108,6 +113,7 @@ class QuizSessionStartView(APIView):
                 "session_token": str(session.session_token),
                 "heartbeat_interval": 15,
                 "session_timeout": SESSION_TIMEOUT,
+                "violation_count": QuizViolation.objects.filter(session__contest=contest, session__participant=request.user).count(),
             },
             status=status.HTTP_201_CREATED,
         )
@@ -232,3 +238,45 @@ def validate_quiz_session(request, contest_id):
         )
 
     return session
+
+
+class QuizViolationView(APIView):
+    permission_classes = [IsAuthenticated, IsParticipant]
+
+    @transaction.atomic
+    def post(self, request, contest_id):
+        payload = QuizViolationSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        data = payload.validated_data
+        session = get_object_or_404(QuizSession, contest_id=contest_id,
+            participant=request.user, session_token=data["session_token"])
+        # A write locks the active session before counting incidents (also on SQLite).
+        now = timezone.now()
+        updated = QuizSession.objects.filter(pk=session.pk, is_active=True,
+            last_heartbeat__gt=now-timedelta(seconds=SESSION_TIMEOUT),
+            contest__start_time__lte=now, contest__end_time__gt=now,
+            contest__status=Contest.Status.PUBLISHED).update(last_heartbeat=now)
+        events = QuizViolation.objects.filter(session__contest_id=contest_id,
+            session__participant=request.user)
+        existing = events.filter(event_id=data["event_id"], session=session).exists()
+        if existing:
+            result = QuizSubmission.objects.filter(contest_id=contest_id, participant=request.user).first()
+            return Response({"violation_count": events.count(), "terminated": result is not None,
+                "result": QuizSubmissionResultSerializer(result).data if result else None})
+        if not updated:
+            raise PermissionDenied("Quiz session is invalid or expired.")
+        if not Registration.objects.filter(contest_id=contest_id, participant=request.user).exists():
+            raise PermissionDenied("You are not registered for this contest.")
+        count = events.count()
+        result = None
+        if count >= 2:
+            submission = QuizSubmissionCreateSerializer(data={"answers": data["answers"]},
+                context={"request": request, "contest": session.contest, "allow_partial_answers": True})
+            submission.is_valid(raise_exception=True)
+            result = submission.save()
+            result.submission_type = "AUTOMATIC"
+            result.save(update_fields=["submission_type"])
+            QuizSession.objects.filter(pk=session.pk).update(is_active=False, ended_at=now)
+        QuizViolation.objects.create(session=session, event_id=data["event_id"], reason=data["reason"])
+        return Response({"violation_count": count + 1, "terminated": result is not None,
+            "result": QuizSubmissionResultSerializer(result).data if result else None})

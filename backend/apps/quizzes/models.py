@@ -81,6 +81,8 @@ class QuizSubmission(models.Model):
         related_name="quiz_submissions"
     )
 
+    submission_type = models.CharField(max_length=12, choices=[("UNKNOWN", "Unknown"), ("MANUAL", "Manual"), ("AUTOMATIC", "Automatic")], default="UNKNOWN")
+
     score = models.PositiveIntegerField(default=0)
 
     submitted_at = models.DateTimeField(auto_now_add=True)
@@ -93,6 +95,11 @@ class QuizSubmission(models.Model):
                 name="unique_quiz_submission_per_participant"
             )
         ]
+
+    def save(self, *args, **kwargs):
+        if self._state.adding and self.submission_type == "UNKNOWN":
+            self.submission_type = "MANUAL"
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.participant.email} - {self.contest.title}"
@@ -188,3 +195,10 @@ class QuizSession(models.Model):
 
     def __str__(self):
         return f"{self.participant.email} - {self.contest.title}"
+
+
+class QuizViolation(models.Model):
+    session = models.ForeignKey(QuizSession, on_delete=models.CASCADE, related_name="violations")
+    event_id = models.UUIDField(unique=True)
+    reason = models.CharField(max_length=200)
+    created_at = models.DateTimeField(auto_now_add=True)

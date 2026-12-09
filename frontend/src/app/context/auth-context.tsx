@@ -24,6 +24,11 @@ import type {
   RegisterData,
 } from "@/app/types/auth";
 
+const AUTH_CHANGE_KEY = "contest-platform-auth-change";
+function announceAuthChange() {
+  localStorage.setItem(AUTH_CHANGE_KEY, crypto.randomUUID());
+}
+
 interface AuthContextType {
   user: User | null;
   loading: boolean;
@@ -72,21 +77,38 @@ export function AuthProvider({
     initializeAuth();
   }, [refreshUser]);
 
+  useEffect(() => {
+    const onAccountChange = (event: StorageEvent) => {
+      if (event.key !== AUTH_CHANGE_KEY) return;
+      if (window.name.startsWith("secureQuiz_")) {
+        window.close();
+        if (!window.closed) window.location.replace("/login");
+      } else {
+        window.location.reload();
+      }
+    };
+    window.addEventListener("storage", onAccountChange);
+    return () => window.removeEventListener("storage", onAccountChange);
+  }, []);
+
   const login = async (data: LoginData) => {
     await initializeCsrf();
     const response = await loginUser(data);
     setUser(response.user);
+    announceAuthChange();
   };
 
   const register = async (data: RegisterData) => {
     await initializeCsrf();
     const response = await registerUser(data);
     setUser(response.user);
+    announceAuthChange();
   };
 
   const logout = async () => {
     try {
       await logoutUser();
+      announceAuthChange();
     } finally {
       setUser(null);
     }
