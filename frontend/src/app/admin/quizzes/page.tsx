@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import PdfQuestionImport from "@/app/components/pdf-question-import";
 import { useAuth } from "@/app/hooks/use-auth";
 import { getContests } from "@/app/services/contests";
 import {
@@ -224,6 +225,7 @@ useEffect(() => {
 
         {selectedContest && (
           <>
+            <PdfQuestionImport key={selectedContest} contestId={Number(selectedContest)} onSaved={loadData} />
             <section className="mb-8 rounded-xl bg-white p-6 shadow">
               <h2 className="mb-6 text-xl font-semibold">
                 Add New Question

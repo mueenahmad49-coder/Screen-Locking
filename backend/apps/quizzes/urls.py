@@ -24,7 +24,11 @@ from .monitoring_views import AdminMonitoringView
 
 from .participant_views import ParticipantDashboardView, OwnSubmissionAnswersView
 
+from .import_views import PdfPreviewView, BulkQuestionImportView
+
 urlpatterns = [
+    path("admin/questions/pdf-preview/", PdfPreviewView.as_view(), name="pdf-question-preview"),
+    path("admin/contests/<int:contest_id>/questions/import/", BulkQuestionImportView.as_view(), name="bulk-question-import"),
     path("participant/dashboard/", ParticipantDashboardView.as_view(), name="participant-dashboard"),
     path("participant/submissions/<int:pk>/answers/", OwnSubmissionAnswersView.as_view(), name="own-submission-answers"),
     path("admin/monitoring/", AdminMonitoringView.as_view(), name="admin-monitoring"),
