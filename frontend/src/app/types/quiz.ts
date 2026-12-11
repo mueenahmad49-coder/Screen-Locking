@@ -1,3 +1,6 @@
+export type QuestionType = "MCQ" | "TRUE_FALSE" | "SHORT" | "LONG";
+export type QuizAnswerInput = { question_id: number; selected_option_id?: number; written_answer?: string };
+
 
 export interface QuizOption {
   id: number;
@@ -10,6 +13,7 @@ export interface QuizQuestion {
   id: number;
   contest: number;
   question_text: string;
+  question_type?: QuestionType;
   marks: number;
   order: number;
   options: QuizOption[];
@@ -24,8 +28,11 @@ export interface QuizOptionData {
 }
 
 export interface QuizQuestionData {
+  model_answer?: string;
+  marking_guidelines?: string;
   contest: number;
   question_text: string;
+  question_type?: QuestionType;
   marks: number;
   order: number;
   options: QuizOptionData[];
@@ -38,5 +45,8 @@ export interface QuizSubmission {
   participant: number;
   participant_email: string;
   score: number;
+  grading_status?: "PENDING" | "GRADED";
+  result_status?: "PENDING" | "SAVED" | "GRADED";
+  can_publish?: boolean;
   submitted_at: string;
 }

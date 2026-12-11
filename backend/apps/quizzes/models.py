@@ -1,4 +1,3 @@
-
 import uuid
 
 from django.conf import settings
@@ -10,6 +9,28 @@ from apps.contests.models import Contest
 
 
 class QuizQuestion(models.Model):
+
+    class QuestionType(models.TextChoices):
+        MCQ = "MCQ", "Multiple Choice"
+        TRUE_FALSE = "TRUE_FALSE", "True / False"
+        SHORT = "SHORT", "Short Question"
+        LONG = "LONG", "Long Question"
+
+    question_type = models.CharField(
+        max_length=20,
+        choices=QuestionType.choices,
+        default=QuestionType.MCQ
+    )
+
+    model_answer = models.TextField(
+        blank=True,
+        default=""
+    )
+
+    marking_guidelines = models.TextField(
+        blank=True,
+        default=""
+    )
 
     contest = models.ForeignKey(
         Contest,
@@ -81,9 +102,26 @@ class QuizSubmission(models.Model):
         related_name="quiz_submissions"
     )
 
-    submission_type = models.CharField(max_length=12, choices=[("UNKNOWN", "Unknown"), ("MANUAL", "Manual"), ("AUTOMATIC", "Automatic")], default="UNKNOWN")
+    submission_type = models.CharField(
+        max_length=12,
+        choices=[
+            ("UNKNOWN", "Unknown"),
+            ("MANUAL", "Manual"),
+            ("AUTOMATIC", "Automatic"),
+        ],
+        default="UNKNOWN"
+    )
 
     score = models.PositiveIntegerField(default=0)
+
+    grading_status = models.CharField(
+        max_length=20,
+        choices=[
+            ("PENDING", "Pending Evaluation"),
+            ("GRADED", "Graded"),
+        ],
+        default="GRADED"
+    )
 
     submitted_at = models.DateTimeField(auto_now_add=True)
 
@@ -99,6 +137,7 @@ class QuizSubmission(models.Model):
     def save(self, *args, **kwargs):
         if self._state.adding and self.submission_type == "UNKNOWN":
             self.submission_type = "MANUAL"
+
         super().save(*args, **kwargs)
 
     def __str__(self):
@@ -122,7 +161,24 @@ class QuizAnswer(models.Model):
     selected_option = models.ForeignKey(
         QuizOption,
         on_delete=models.PROTECT,
-        related_name="selected_answers"
+        related_name="selected_answers",
+        null=True,
+        blank=True
+    )
+
+    written_answer = models.TextField(
+        blank=True,
+        default=""
+    )
+
+    awarded_marks = models.PositiveIntegerField(
+        null=True,
+        blank=True
+    )
+
+    feedback = models.TextField(
+        blank=True,
+        default=""
     )
 
     class Meta:
@@ -140,10 +196,41 @@ class QuizAnswer(models.Model):
                 "Question does not belong to this contest."
             )
 
-        if self.selected_option.question_id != self.question_id:
-            raise ValidationError(
-                "Selected option does not belong to this question."
-            )
+        if self.question.question_type in ("MCQ", "TRUE_FALSE"):
+
+            if not self.selected_option_id:
+                raise ValidationError(
+                    "Select an option."
+                )
+
+            if self.selected_option.question_id != self.question_id:
+                raise ValidationError(
+                    "Selected option does not belong to this question."
+                )
+
+            if self.written_answer:
+                raise ValidationError(
+                    "Written answer is not allowed."
+                )
+
+        else:
+
+            if self.selected_option_id:
+                raise ValidationError(
+                    "Options are not allowed."
+                )
+
+            if not self.written_answer.strip():
+                raise ValidationError(
+                    "Written answer is required."
+                )
+
+        if self.awarded_marks is not None:
+
+            if self.awarded_marks > self.question.marks:
+                raise ValidationError(
+                    "Awarded marks exceed question marks."
+                )
 
     def __str__(self):
         return f"Answer to Question {self.question.order}"
@@ -198,7 +285,15 @@ class QuizSession(models.Model):
 
 
 class QuizViolation(models.Model):
-    session = models.ForeignKey(QuizSession, on_delete=models.CASCADE, related_name="violations")
+
+    session = models.ForeignKey(
+        QuizSession,
+        on_delete=models.CASCADE,
+        related_name="violations"
+    )
+
     event_id = models.UUIDField(unique=True)
+
     reason = models.CharField(max_length=200)
+
     created_at = models.DateTimeField(auto_now_add=True)

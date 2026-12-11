@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
@@ -20,6 +19,9 @@ export default function AdminQuizzesPage() {
   const [questions, setQuestions] = useState<QuizQuestion[]>([]);
   const [selectedContest, setSelectedContest] = useState("");
 
+  const [kind, setKind] = useState<"MCQ" | "TRUE_FALSE" | "SHORT" | "LONG">("MCQ");
+  const [modelAnswer, setModelAnswer] = useState("");
+  const [guidelines, setGuidelines] = useState("");
   const [questionText, setQuestionText] = useState("");
   const [marks, setMarks] = useState("2");
   const [order, setOrder] = useState("1");
@@ -84,8 +86,9 @@ useEffect(() => {
 
   const resetForm = () => {
     setQuestionText("");
+    setKind("MCQ"); setModelAnswer(""); setGuidelines("");
     setMarks("2");
-    setOrder(String(questions.length + 1));
+    setOrder(String(Number(order) + 1));
 
     setOptions([
       { option_text: "", is_correct: true, order: 1 },
@@ -116,7 +119,7 @@ useEffect(() => {
       return;
     }
 
-    if (!options.some((option) => option.is_correct)) {
+    if ((kind === "MCQ" || kind === "TRUE_FALSE") && !options.some((option) => option.is_correct)) {
       setError("Please select the correct answer.");
       return;
     }
@@ -132,6 +135,9 @@ useEffect(() => {
       await createQuizQuestion({
         contest: Number(selectedContest),
         question_text: questionText.trim(),
+        question_type: kind,
+        model_answer: modelAnswer,
+        marking_guidelines: guidelines,
         marks: Number(marks),
         order: Number(order),
         options: options.map((option) => ({
@@ -207,11 +213,12 @@ useEffect(() => {
         )}
 
         <section className="mb-8 rounded-xl bg-white p-6 shadow">
+          <Link href="/admin/submissions" className="mb-4 block text-blue-700 underline">Teacher grading & results</Link>
           <h2 className="mb-4 text-xl font-semibold">Select Contest</h2>
 
           <select
             value={selectedContest}
-            onChange={(e) => setSelectedContest(e.target.value)}
+            onChange={(e) => {setSelectedContest(e.target.value); setOrder(String(Math.max(0,...questions.filter(q=>q.contest===Number(e.target.value)).map(q=>q.order))+1));}}
             className="w-full rounded-lg border border-gray-300 p-3"
           >
             <option value="">Choose a contest</option>
@@ -232,6 +239,7 @@ useEffect(() => {
               </h2>
 
               <form onSubmit={handleSubmit} className="space-y-5">
+                <label className="block">Question type <select className="border rounded p-2" value={kind} onChange={e=>{const k=e.target.value as typeof kind; setKind(k); setMarks(String({MCQ:2,TRUE_FALSE:1,SHORT:5,LONG:10}[k])); setOptions(k==="TRUE_FALSE"?[{option_text:"True",is_correct:false,order:1},{option_text:"False",is_correct:false,order:2}]:k==="MCQ"?Array.from({length:4},(_,i)=>({option_text:"",is_correct:false,order:i+1})):[]);}}><option value="MCQ">MCQ</option><option value="TRUE_FALSE">True / False</option><option value="SHORT">Short</option><option value="LONG">Long</option></select></label>
                 <div>
                   <label className="mb-2 block font-medium">
                     Question
@@ -276,10 +284,10 @@ useEffect(() => {
                   </div>
                 </div>
 
-                <div>
+                {(kind === "MCQ" || kind === "TRUE_FALSE") ? <div>
                   <h3 className="mb-3 font-semibold">Options</h3>
                   <p className="mb-4 text-sm text-gray-500">
-                    Enter four options and select the radio button beside
+                    Select the radio button beside
                     the correct answer.
                   </p>
 
@@ -301,6 +309,7 @@ useEffect(() => {
                         <input
                           type="text"
                           value={option.option_text}
+                          readOnly={kind === "TRUE_FALSE"}
                           onChange={(e) =>
                             handleOptionChange(index, e.target.value)
                           }
@@ -311,7 +320,7 @@ useEffect(() => {
                       </div>
                     ))}
                   </div>
-                </div>
+                </div> : <div className="space-y-3"><label className="block">Model answer (optional)<textarea className="w-full border rounded p-2" value={modelAnswer} onChange={e=>setModelAnswer(e.target.value)}/></label><label className="block">Marking guidelines<textarea className="w-full border rounded p-2" value={guidelines} onChange={e=>setGuidelines(e.target.value)}/></label></div>}
 
                 <button
                   type="submit"

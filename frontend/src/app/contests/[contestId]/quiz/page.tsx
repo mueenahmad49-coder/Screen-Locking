@@ -28,8 +28,40 @@ import {
   type QuizSessionResponse,
 } from "@/app/services/quizzes";
 
-import type { QuizQuestion } from "@/app/types/quiz";
+import type { QuizQuestion, QuizAnswerInput } from "@/app/types/quiz";
 
+
+type DraftAnswers = Record<number, number | string>;
+const isWritten = (q: QuizQuestion) => q.question_type === "SHORT" || q.question_type === "LONG";
+function answerPayload(answers: DraftAnswers): QuizAnswerInput[] {
+  return Object.entries(answers).flatMap(([id, value]): QuizAnswerInput[] => {
+    if (!Number.isSafeInteger(Number(id)) || Number(id) <= 0) return [];
+    if (typeof value === "string" && value.trim()) return [{question_id: Number(id), written_answer: value}];
+    if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) return [{question_id: Number(id), selected_option_id: value}];
+    return [];
+  });
+}
+function answered(q: QuizQuestion, value: number | string | undefined) {
+  return isWritten(q) ? typeof value === "string" && !!value.trim() : typeof value === "number" && q.options.some(o => o.id === value);
+}
+function WrittenAnswer({question, value, disabled, onChange}: {question: QuizQuestion; value: string; disabled: boolean; onChange: (value: string) => void}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const resize = () => { node.style.height = "auto"; node.style.height = `${node.scrollHeight + 2}px`; };
+    resize();
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, [value]);
+  return <div>
+    <textarea ref={ref} aria-label={`Answer question ${question.order}`} rows={question.question_type === "LONG" ? 7 : 3}
+      value={value} maxLength={30000} disabled={disabled} onChange={e => onChange(e.target.value)}
+      placeholder="Write your answer here..." spellCheck={false}
+      className="block w-full resize-none overflow-hidden rounded-lg border border-gray-300 p-3 leading-6 text-gray-900 disabled:opacity-50" />
+    <div className="mt-2 flex flex-wrap justify-between text-sm text-gray-500"><span>Words: {value.trim() ? value.trim().split(/\s+/).length : 0}</span><span>Characters: {value.length} / 30000</span></div>
+  </div>;
+}
 
 function formatTime(milliseconds: number): string {
   const totalSeconds = Math.max(
@@ -69,7 +101,7 @@ function QuizContent({participantId}: {participantId: number}) {
     useState<QuizQuestion[]>([]);
 
   const [answers, setAnswers] =
-    useState<Record<number, number>>({});
+    useState<DraftAnswers>({});
 
   const [results, setResults] =
     useState<QuizAnswerResult[]>([]);
@@ -85,6 +117,8 @@ function QuizContent({participantId}: {participantId: number}) {
 
   const [score, setScore] =
     useState<number | null>(null);
+
+  const [gradingPending, setGradingPending] = useState(false);
 
   const [submissionId, setSubmissionId] =
     useState<number | null>(null);
@@ -122,12 +156,12 @@ function QuizContent({participantId}: {participantId: number}) {
   const [violationCount, setViolationCount] = useState(0);
   const [warning, setWarning] = useState("");
   const warningPending = useRef(false);
-  const [incident, setIncident] = useState<{id: string; reason: string; answers: {question_id: number; selected_option_id: number}[]} | null>(null);
+  const [incident, setIncident] = useState<{id: string; reason: string; answers: QuizAnswerInput[]} | null>(null);
   const [reportError, setReportError] = useState("");
   const [terminated, setTerminated] = useState(false);
   const [retry, setRetry] = useState(0);
   const answersRef = useRef(answers);
-  useEffect(() => { answersRef.current = answers; }, [answers]);
+
   const aiBlocked = useRef(true);
   const [aiPaused, setAiPaused] = useState(true);
   const updateAIBlocked = (blocked: boolean) => { aiBlocked.current = blocked; setAiPaused(blocked); };
@@ -154,7 +188,7 @@ function QuizContent({participantId}: {participantId: number}) {
     if (!windowLease) return;
     try {
       const saved = JSON.parse(sessionStorage.getItem(recoveryKey) || "null");
-      if (saved?.answers && typeof saved.answers === "object") setAnswers(saved.answers);
+      if (saved?.answers && typeof saved.answers === "object") { answersRef.current = saved.answers; setAnswers(saved.answers); }
     } catch { /* storage unavailable */ }
   }, [windowLease, recoveryKey]);
 
@@ -534,7 +568,7 @@ function QuizContent({participantId}: {participantId: number}) {
   const reportAI = (reason: string) => {
     if (!isParticipant || !sessionToken || contestStatus !== "ONGOING" || !isFullscreen || !identityValid() || !cameraLive() || warningPending.current || closingRef.current || confirmingClose.current || submissionCompleted.current || submissionInProgress.current) return;
     warningPending.current = true;
-    setIncident({id: crypto.randomUUID(), reason, answers: Object.entries(answersRef.current).map(([id, option]) => ({question_id: Number(id), selected_option_id: option}))});
+    setIncident({id: crypto.randomUUID(), reason, answers: answerPayload(answersRef.current)});
     setWarning(reason);
   };
   // Monitor one incident until the participant explicitly resumes.
@@ -546,7 +580,7 @@ function QuizContent({participantId}: {participantId: number}) {
       if (!identityValid() || !cameraHealthy.current || cameraPrompt.current || warningPending.current || closingRef.current || confirmingClose.current ||
           submissionCompleted.current || submissionInProgress.current) return;
       warningPending.current = true;
-      setIncident({id: crypto.randomUUID(), reason, answers: Object.entries(answersRef.current).map(([id, option]) => ({question_id: Number(id), selected_option_id: option}))});
+      setIncident({id: crypto.randomUUID(), reason, answers: answerPayload(answersRef.current)});
       setWarning(reason);
     };
     const onBlur = () => report("Quiz window lost focus.");
@@ -993,7 +1027,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
   const handleAnswerChange = (
     questionId: number,
-    optionId: number
+    optionId: number | string
   ) => {
 
     if (
@@ -1009,10 +1043,13 @@ function QuizContent({participantId}: {participantId: number}) {
       return;
     }
 
-    setAnswers((current) => ({
-      ...current,
-      [questionId]: optionId,
-    }));
+    if (!identityValid() || submissionInProgress.current || submissionCompleted.current || closingRef.current) return;
+    const question = questions.find(q => q.id === questionId);
+    if (!question || (isWritten(question) ? typeof optionId !== "string" : !answered(question, optionId))) return;
+    const next = {...answersRef.current, [questionId]: optionId};
+    answersRef.current = next;
+    setAnswers(next);
+    try { sessionStorage.setItem(recoveryKey, JSON.stringify({token: sessionToken, answers: next})); } catch {}
 
   };
 
@@ -1126,8 +1163,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
     if (
       questions.length === 0 ||
-      Object.keys(answers).length !==
-        questions.length
+      !questions.every(q => answered(q, answersRef.current[q.id]))
     ) {
 
       setError(
@@ -1144,13 +1180,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
     try {
 
-      const answerData = questions.map(
-        (question) => ({
-          question_id: question.id,
-          selected_option_id:
-            answers[question.id],
-        })
-      );
+      const answerData = answerPayload(Object.fromEntries(questions.map(q => [q.id, answersRef.current[q.id]])));
 
       const submission = await submitQuiz(
         contestId,
@@ -1161,6 +1191,7 @@ function QuizContent({participantId}: {participantId: number}) {
       submissionCompleted.current = true;
 
       try { sessionStorage.removeItem(recoveryKey); } catch {}
+      setGradingPending(submission.grading_status === "PENDING");
       setScore(submission.score);
 
       setSubmissionId(submission.id);
@@ -1305,7 +1336,7 @@ function QuizContent({participantId}: {participantId: number}) {
             <div className="my-6 rounded-lg bg-blue-50 p-5">
 
               <p className="text-gray-600">
-                Your Score
+                {gradingPending ? "Provisional Score — Written answers pending grading" : "Your Score"}
               </p>
 
               <p className="text-4xl font-bold text-blue-700">
@@ -1351,21 +1382,19 @@ function QuizContent({participantId}: {participantId: number}) {
                     <p className="mt-2 text-gray-700">
 
                       Your Answer:{" "}
-                      {result.selected_option_text}
+                      {result.written_answer || result.selected_option_text}
 
                     </p>
 
                     <p
                       className={`mt-2 font-medium ${
-                        result.is_correct
+                        result.is_correct == null ? "text-gray-600" : result.is_correct
                           ? "text-green-600"
                           : "text-red-600"
                       }`}
                     >
 
-                      {result.is_correct
-                        ? "Correct"
-                        : "Incorrect"}
+                      {result.is_correct == null ? (result.awarded_marks == null ? "Pending grading" : `${result.awarded_marks} / ${result.marks} marks`) : result.is_correct ? "Correct" : "Incorrect"}
 
                     </p>
 
@@ -1765,7 +1794,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
                   <p className="mt-1 text-sm text-gray-500">
 
-                    Answered: {Object.keys(answers).length}
+                    Answered: {questions.filter(q => answered(q, answers[q.id])).length}
                     {" "}of{" "}{questions.length}
 
                   </p>
@@ -1802,7 +1831,10 @@ function QuizContent({participantId}: {participantId: number}) {
 
                       <div className="space-y-3">
 
-                        {question.options.map((option) => (
+                        {isWritten(question) ? <WrittenAnswer question={question}
+                          value={typeof answers[question.id] === "string" ? String(answers[question.id]) : ""}
+                          disabled={submitting || closing || aiPaused || !!warning}
+                          onChange={value => handleAnswerChange(question.id, value)} /> : question.options.map((option) => (
 
                           <label
                             key={option.id}

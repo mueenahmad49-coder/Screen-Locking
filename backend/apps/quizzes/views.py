@@ -1,4 +1,3 @@
-
 from datetime import timedelta
 
 from django.shortcuts import get_object_or_404
@@ -275,6 +274,11 @@ class ParticipantQuizSubmissionResultView(generics.RetrieveAPIView):
 class ParticipantQuizAnswerResultView(generics.ListAPIView):
 
     serializer_class = QuizAnswerResultSerializer
+
+    def list(self, request, *args, **kwargs):
+        from .participant_views import result_rows
+        submission = get_object_or_404(QuizSubmission, pk=self.kwargs["submission_id"], participant=request.user)
+        return Response(result_rows(submission), headers={"Cache-Control": "no-store"})
 
     permission_classes = [
         IsAuthenticated,

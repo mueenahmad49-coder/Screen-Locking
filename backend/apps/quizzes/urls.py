@@ -26,7 +26,10 @@ from .participant_views import ParticipantDashboardView, OwnSubmissionAnswersVie
 
 from .import_views import PdfPreviewView, BulkQuestionImportView
 
+from .grading_views import GradingView
+
 urlpatterns = [
+    path("admin/submissions/<int:pk>/grading/", GradingView.as_view()),
     path("admin/questions/pdf-preview/", PdfPreviewView.as_view(), name="pdf-question-preview"),
     path("admin/contests/<int:contest_id>/questions/import/", BulkQuestionImportView.as_view(), name="bulk-question-import"),
     path("participant/dashboard/", ParticipantDashboardView.as_view(), name="participant-dashboard"),

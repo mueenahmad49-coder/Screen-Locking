@@ -5,6 +5,29 @@ from apps.registrations.models import Registration
 from .models import QuizSubmission, QuizViolation
 
 
+
+def result_rows(submission):
+    from .models import QuizQuestion
+    from .serializers import QuizAnswerResultSerializer
+    answers = {a.question_id: a for a in submission.answers.select_related("question", "selected_option", "submission")}
+    rows = []
+    for q in QuizQuestion.objects.filter(contest_id=submission.contest_id).order_by("order"):
+        a = answers.get(q.pk)
+        row = dict(QuizAnswerResultSerializer(a).data) if a else dict(question=q.pk, question_text=q.question_text, question_type=q.question_type, selected_option=None, selected_option_text=None, written_answer="", is_correct=None, marks=q.marks, awarded_marks=0, feedback="")
+        row.update(attempted=a is not None, order=q.order)
+        rows.append(row)
+    return rows
+
+def result_summary(submission):
+    rows = result_rows(submission)
+    categories = []
+    for kind in ("MCQ", "TRUE_FALSE", "SHORT", "LONG"):
+        group = [r for r in rows if r["question_type"] == kind]
+        hidden = kind in ("SHORT", "LONG") and submission.grading_status != "GRADED"
+        categories.append(dict(question_type=kind, total=sum(r["marks"] for r in group), obtained=None if hidden else sum(r["awarded_marks"] or 0 for r in group)))
+    total = sum(r["marks"] for r in rows)
+    return dict(total_marks=total, total_questions=len(rows), attempted=sum(r["attempted"] for r in rows), percentage=round(100*submission.score/total,2) if total and submission.grading_status=="GRADED" else None, categories=categories)
+
 class ParticipantOnly(BasePermission):
     def has_permission(self, request, view):
         return bool(request.user.is_authenticated and request.user.is_active and request.user.role == "PARTICIPANT")
@@ -20,7 +43,7 @@ class ParticipantDashboardView(APIView):
             end_time=r.contest.end_time, status=r.contest.status)
             for r in Registration.objects.filter(participant=user).select_related("contest").order_by("-registered_at")]
         submissions = [dict(id=s.pk, contest_id=s.contest_id, title=s.contest.title,
-            score=s.score, submitted_at=s.submitted_at, submission_type=s.submission_type)
+            score=s.score, grading_status=s.grading_status, submitted_at=s.submitted_at, submission_type=s.submission_type, **result_summary(s))
             for s in QuizSubmission.objects.filter(participant=user).select_related("contest").order_by("-submitted_at")]
         violations = [dict(id=v.pk, contest_id=v.session.contest_id, title=v.session.contest.title,
             reason=v.reason, time=v.created_at)
@@ -36,8 +59,6 @@ class OwnSubmissionAnswersView(APIView):
         from django.shortcuts import get_object_or_404
         from .models import QuizAnswer
         submission = get_object_or_404(QuizSubmission, pk=pk, participant=request.user)
-        rows = [dict(question=a.question_id, question_text=a.question.question_text,
-            selected_option_text=a.selected_option.option_text,
-            is_correct=a.selected_option.is_correct, marks=a.question.marks if a.selected_option.is_correct else 0)
-            for a in QuizAnswer.objects.filter(submission=submission).select_related("question", "selected_option").order_by("question__order")]
-        return Response(rows, headers={"Cache-Control": "no-store"})
+        from .serializers import QuizAnswerResultSerializer
+        rows = submission.answers.select_related("question", "selected_option", "submission").order_by("question__order")
+        return Response(result_rows(submission), headers={"Cache-Control": "no-store"})

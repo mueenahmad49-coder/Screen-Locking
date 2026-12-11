@@ -3,6 +3,8 @@ import { apiRequest } from "./api";
 
 import type {
     QuizQuestion,
+    QuizAnswerInput,
+    QuestionType,
     QuizQuestionData,
     QuizSubmission,
 } from "@/app/types/quiz";
@@ -18,9 +20,13 @@ export interface ContestTiming {
 export interface QuizAnswerResult {
     question: number;
     question_text: string;
-    selected_option: number;
-    selected_option_text: string;
-    is_correct: boolean;
+    selected_option: number | null;
+    selected_option_text: string | null;
+    is_correct: boolean | null;
+    question_type?: QuestionType;
+    written_answer?: string;
+    awarded_marks?: number | null;
+    feedback?: string;
     marks: number;
 }
 
@@ -152,10 +158,7 @@ export async function getContestTiming(
 
 export async function submitQuiz(
     contestId: number,
-    answers: {
-        question_id: number;
-        selected_option_id: number;
-    }[],
+    answers: QuizAnswerInput[],
     sessionToken: string
 ) {
 
@@ -220,7 +223,7 @@ export async function getQuizSubmissionAnswers(
 
 
 export async function reportQuizViolation(contestId: number, sessionToken: string,
-    eventId: string, reason: string, answers: {question_id: number; selected_option_id: number}[]) {
+    eventId: string, reason: string, answers: QuizAnswerInput[]) {
     return apiRequest<{violation_count: number; terminated: boolean; result: QuizSubmission | null}>(
         `/quizzes/contests/${contestId}/session/violation/`, {
             method: "POST", body: JSON.stringify({session_token: sessionToken, event_id: eventId, reason, answers}),
