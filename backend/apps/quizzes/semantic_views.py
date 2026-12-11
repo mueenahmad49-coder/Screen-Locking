@@ -12,8 +12,11 @@ class SemanticGradeView(APIView):
     permission_classes = [IsAuthenticated, IsAdminRole]
     def post(self, request, pk):
         a = get_object_or_404(QuizAnswer.objects.select_related('question','submission'), pk=pk)
+        return self.evaluate(a, "PENDING")
+
+    def evaluate(self, a, required_status):
         q = a.question
-        if a.submission.grading_status != 'PENDING' or q.question_type not in ('SHORT','LONG'):
+        if a.submission.grading_status != required_status or q.question_type not in ('SHORT','LONG'):
             return Response({'detail':'Only pending written answers can be evaluated.'}, status=400)
         key, model = os.getenv('GROQ_API_KEY',''), os.getenv('GROQ_MODEL','')
         if not key or not model:

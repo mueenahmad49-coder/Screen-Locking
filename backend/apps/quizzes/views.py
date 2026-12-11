@@ -143,6 +143,12 @@ class BulkDeleteQuestionsView(APIView):
 
 class ParticipantQuizQuestionListView(generics.ListAPIView):
 
+    def list(self, request, *args, **kwargs):
+        from .shuffle import shuffled_questions
+        rows = list(self.get_serializer(self.get_queryset(), many=True).data)
+        return Response(shuffled_questions(rows, request.user.pk, self.kwargs['contest_id']), headers={'Cache-Control':'no-store'})
+
+
     serializer_class = ParticipantQuizQuestionSerializer
 
     permission_classes = [

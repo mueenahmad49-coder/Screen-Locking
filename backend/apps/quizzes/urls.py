@@ -32,7 +32,13 @@ from .semantic_views import SemanticGradeView
 
 from .generation_views import GenerateView
 
+from .appeal_views import ParticipantAppeals, AdminAppeals, AdminAppealDetail, AppealSemanticView
+
 urlpatterns = [
+    path("admin/appeals/<int:pk>/questions/<int:question>/semantic/", AppealSemanticView.as_view()),
+    path("participant/appeals/", ParticipantAppeals.as_view()),
+    path("admin/appeals/", AdminAppeals.as_view()),
+    path("admin/appeals/<int:pk>/", AdminAppealDetail.as_view()),
     path("admin/contests/<int:contest_id>/questions/delete/", BulkDeleteQuestionsView.as_view()),
     path("admin/contests/<int:contest_id>/questions/generate/", GenerateView.as_view()),
     path("admin/submissions/<int:pk>/grading/", GradingView.as_view()),

@@ -297,3 +297,17 @@ class QuizViolation(models.Model):
     reason = models.CharField(max_length=200)
 
     created_at = models.DateTimeField(auto_now_add=True)
+
+class QuizReviewAppeal(models.Model):
+    submission = models.ForeignKey(QuizSubmission, on_delete=models.PROTECT, related_name="review_appeals")
+    question = models.ForeignKey(QuizQuestion, null=True, blank=True, on_delete=models.PROTECT)
+    reason = models.TextField()
+    status = models.CharField(max_length=12, default="PENDING", choices=[("PENDING","Pending"),("APPROVED","Approved"),("REJECTED","Rejected")])
+    decision = models.TextField(blank=True, default="")
+    reviewer = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+    decided_at = models.DateTimeField(null=True)
+    audit = models.JSONField(default=dict)
+    is_valid = models.BooleanField(default=True)
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["submission"], condition=models.Q(is_valid=True), name="one_valid_review_per_submission")]
