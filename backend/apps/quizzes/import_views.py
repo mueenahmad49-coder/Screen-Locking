@@ -10,6 +10,7 @@ from apps.contests.models import Contest
 from apps.contests.permissions import IsAdminRole
 from .models import QuizQuestion, QuizOption
 from .document_parser import parse_document
+from .ordering import arrange
 
 class ImportOption(serializers.Serializer):
     option_text = serializers.CharField(max_length=500)
@@ -69,6 +70,7 @@ class BulkQuestionImportView(APIView):
                     order += 1
                     question = QuizQuestion.objects.create(contest=contest, question_text=item['question_text'], marks=item['marks'], order=order, question_type=item['question_type'], model_answer=item['model_answer'], marking_guidelines=item['marking_guidelines'])
                     QuizOption.objects.bulk_create([QuizOption(question=question, order=i+1, **option) for i, option in enumerate(item['options'])])
+                arrange(contest)
         except IntegrityError:
             return Response({'detail': 'Import conflict. Refresh and retry.'}, status=409)
         return Response({'count': len(serializer.validated_data)}, status=201)

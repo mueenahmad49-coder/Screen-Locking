@@ -107,6 +107,10 @@ export default function DashboardPage() {
                   Review participants&apos; quiz submissions and scores.
                 </p>
               </Link>
+              <Link href="/admin/submissions" className={cardClass}>
+                <h4 className="text-lg font-semibold">Teacher Grading &amp; Results</h4>
+                <p className="mt-2 text-sm text-slate-600">Evaluate written answers and publish results.</p>
+              </Link>
               <Link href="/admin/monitoring" className={cardClass}>
                 <h4 className="text-lg font-semibold">Security Logs</h4>
                 <p className="mt-2 text-sm text-slate-600">Monitor quiz sessions and security violations.</p>

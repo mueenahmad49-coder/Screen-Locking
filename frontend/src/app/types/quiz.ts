@@ -10,6 +10,8 @@ export interface QuizOption {
 }
 
 export interface QuizQuestion {
+  model_answer?: string;
+  marking_guidelines?: string;
   id: number;
   contest: number;
   question_text: string;

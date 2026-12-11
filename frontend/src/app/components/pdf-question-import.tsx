@@ -10,6 +10,24 @@ export default function PdfQuestionImport({contestId, onSaved}: {contestId: numb
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [approved, setApproved] = useState(false);
+  const [mode,setMode] = useState<"import"|"topic"|"document">("import");
+  const [topic,setTopic] = useState("");
+  const [difficulty,setDifficulty] = useState("Medium");
+  const kinds: Kind[] = ["MCQ","TRUE_FALSE","SHORT","LONG"];
+  const [counts,setCounts] = useState<Record<Kind,number>>({MCQ:3,TRUE_FALSE:2,SHORT:1,LONG:1});
+  const [marks,setMarks] = useState<Record<Kind,number>>({MCQ:2,TRUE_FALSE:1,SHORT:5,LONG:10});
+  async function generate() {
+    setBusy(true); setMessage(""); setQuestions([]); setApproved(false);
+    try {
+      const body = new FormData();
+      body.append("config",JSON.stringify({counts,marks,difficulty}));
+      if(mode==="document" && file) body.append("file",file); else body.append("topic",topic);
+      const result=await apiRequest<{questions:Question[]}>(`/quizzes/admin/contests/${contestId}/questions/generate/`,{method:"POST",body});
+      setQuestions(result.questions.map(q=>({...q,options:q.options.map((o,i)=>({...o,order:i+1}))})));
+      setMessage("AI questions generated. Verify all answers and marking guidelines before saving.");
+    } catch(e) {setMessage(e instanceof Error?e.message:"Generation failed");}
+    finally {setBusy(false);}
+  }
   function edit(i: number, fn: (q: Question) => Question) {
     setApproved(false);
     setQuestions(old => old.map((q, j) => j === i ? fn(q) : q));
@@ -37,11 +55,13 @@ export default function PdfQuestionImport({contestId, onSaved}: {contestId: numb
     finally { setBusy(false); }
   }
   return <section className="mb-8 rounded-xl bg-white p-6 shadow text-gray-900">
-    <h2 className="mb-4 text-xl font-semibold">Import Question Paper</h2>
+    <h2 className="mb-4 text-xl font-semibold">Import or Generate Question Paper</h2>
     <p className="mb-3 text-sm text-gray-600">PDF, Word (DOCX), PowerPoint (PPTX), TXT. Numbered questions and lettered options. Draft contests only. Maximum 20 MB.</p>
     <fieldset disabled={busy} className="space-y-3">
-      <input type="file" accept=".pdf,.docx,.pptx,.txt" onChange={e => {setFile(e.target.files?.[0] ?? null); setQuestions([]); setApproved(false);}} />
-      <button type="button" disabled={!file || busy} onClick={preview} className="rounded bg-blue-600 px-4 py-2 text-white disabled:opacity-50">Extract &amp; Preview</button>
+      <label className="block">Source <select className="border rounded p-2" value={mode} onChange={e=>{setMode(e.target.value as typeof mode);setQuestions([]);setApproved(false);setFile(null);setMessage("");}}><option value="import">Import existing questions</option><option value="topic">AI from topic</option><option value="document">AI from document</option></select></label>
+      {mode==="topic" ? <textarea className="w-full border rounded p-2" placeholder="Enter topic" maxLength={1000} value={topic} onChange={e=>setTopic(e.target.value)}/> : <input key={mode} type="file" accept=".pdf,.docx,.pptx,.txt" onChange={e => {setFile(e.target.files?.[0] ?? null); setQuestions([]); setApproved(false);}} />}
+      {mode!=="import" && <div className="space-y-2"><p>Online AI: source text is sent to Groq. Do not upload confidential material.</p><label>Difficulty <select value={difficulty} onChange={e=>setDifficulty(e.target.value)}>{["Easy","Medium","Hard"].map(d=><option key={d}>{d}</option>)}</select></label>{kinds.map(k=><div key={k} className="flex gap-3 items-center"><span>{k}</span><label>Count <input className="border w-20" type="number" min={0} max={20} value={counts[k]} onChange={e=>setCounts(o=>({...o,[k]:Number(e.target.value)}))}/></label><label>Marks <input className="border w-20" type="number" min={1} max={1000} value={marks[k]} onChange={e=>setMarks(o=>({...o,[k]:Number(e.target.value)}))}/></label></div>)}<p>Total: {kinds.reduce((s,k)=>s+counts[k],0)} questions / {kinds.reduce((s,k)=>s+counts[k]*marks[k],0)} marks (max 20 questions per request)</p><button type="button" className="rounded bg-blue-600 text-white p-2 disabled:opacity-50" disabled={busy || (mode==="topic"?!topic.trim():!file) || kinds.reduce((s,k)=>s+counts[k],0)<1 || kinds.reduce((s,k)=>s+counts[k],0)>20} onClick={generate}>Generate with AI</button></div>}
+      {mode==="import" && <button type="button" disabled={!file || busy} onClick={preview} className="rounded bg-blue-600 px-4 py-2 text-white disabled:opacity-50">Extract &amp; Preview</button>}
       <p role="status">{busy ? "Processing..." : message}</p>
       {questions.map((q,i) => <div key={i} className="space-y-2 rounded border p-4">
         <div className="flex justify-between"><strong>Question {i+1}</strong><button type="button" onClick={() => {setQuestions(old => old.filter((_,j)=>j!==i)); setApproved(false);}}>Remove</button></div>

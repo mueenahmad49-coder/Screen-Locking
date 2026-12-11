@@ -1,4 +1,3 @@
-
 import { apiRequest } from "./api";
 
 import type {
@@ -228,4 +227,11 @@ export async function reportQuizViolation(contestId: number, sessionToken: strin
         `/quizzes/contests/${contestId}/session/violation/`, {
             method: "POST", body: JSON.stringify({session_token: sessionToken, event_id: eventId, reason, answers}),
         });
+}
+
+export async function updateQuizQuestion(id: number, data: QuizQuestionData) {
+    return apiRequest<QuizQuestion>(`/quizzes/admin/questions/${id}/`, {method: "PUT", body: JSON.stringify(data)});
+}
+export async function deleteQuizQuestions(contest: number, ids: number[]) {
+    return apiRequest<{count:number}>(`/quizzes/admin/contests/${contest}/questions/delete/`, {method:"POST", body:JSON.stringify({ids})});
 }

@@ -2,13 +2,17 @@ from pathlib import Path
 from zipfile import ZipFile
 from .pdf_parser import parse_pdf_report, parse_text
 
-def parse_document(file):
+def extract_document_text(file):
     ext = Path(file.name).suffix.lower()
     if ext == '.pdf':
         if file.read(5) != b'%PDF-':
             raise ValueError('Invalid PDF file.')
         file.seek(0)
-        return parse_pdf_report(file)
+        from pypdf import PdfReader
+        reader = PdfReader(file)
+        if reader.is_encrypted or len(reader.pages) > 30:
+            raise ValueError('Use an unencrypted PDF with at most 30 pages.')
+        return '\n'.join(page.extract_text(extraction_mode='layout') or '' for page in reader.pages)
     if ext == '.txt':
         raw = file.read()
         try:
@@ -17,7 +21,7 @@ def parse_document(file):
             raise ValueError('Save TXT as UTF-8 or UTF-16.')
         if '\x00' in text:
             raise ValueError('Invalid text file.')
-        return parse_text(text)
+        return text
     if ext not in ('.docx', '.pptx'):
         raise ValueError('Supported formats: PDF, DOCX, PPTX, TXT.')
     with ZipFile(file) as archive:
@@ -56,4 +60,8 @@ def parse_document(file):
                     extract(shape.shapes)
         for slide in deck.slides:
             extract(slide.shapes)
-    return parse_text('\n'.join(lines))
+    return '\n'.join(lines)
+
+
+def parse_document(file):
+    return parse_text(extract_document_text(file))

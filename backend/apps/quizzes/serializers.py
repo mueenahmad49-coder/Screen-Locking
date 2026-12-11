@@ -54,6 +54,9 @@ class QuizQuestionSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
 
+    def get_validators(self):
+        return [v for v in super().get_validators() if not isinstance(v, serializers.UniqueTogetherValidator) or set(v.fields) != {"contest", "order"}]
+
     def validate(self, attrs):
 
         instance = self.instance

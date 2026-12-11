@@ -1,10 +1,10 @@
-
 from django.urls import path
 
 from .views import (
     ContestTimingView,
     AdminQuizQuestionListCreateView,
     AdminQuizQuestionDetailView,
+    BulkDeleteQuestionsView,
     ParticipantQuizQuestionListView,
     ParticipantQuizSubmissionCreateView,
     ParticipantQuizSubmissionResultView,
@@ -27,9 +27,17 @@ from .participant_views import ParticipantDashboardView, OwnSubmissionAnswersVie
 from .import_views import PdfPreviewView, BulkQuestionImportView
 
 from .grading_views import GradingView
+from .rubric_views import RubricView
+from .semantic_views import SemanticGradeView
+
+from .generation_views import GenerateView
 
 urlpatterns = [
+    path("admin/contests/<int:contest_id>/questions/delete/", BulkDeleteQuestionsView.as_view()),
+    path("admin/contests/<int:contest_id>/questions/generate/", GenerateView.as_view()),
     path("admin/submissions/<int:pk>/grading/", GradingView.as_view()),
+    path("admin/rubric/", RubricView.as_view()),
+    path("admin/answers/<int:pk>/semantic-grade/", SemanticGradeView.as_view()),
     path("admin/questions/pdf-preview/", PdfPreviewView.as_view(), name="pdf-question-preview"),
     path("admin/contests/<int:contest_id>/questions/import/", BulkQuestionImportView.as_view(), name="bulk-question-import"),
     path("participant/dashboard/", ParticipantDashboardView.as_view(), name="participant-dashboard"),

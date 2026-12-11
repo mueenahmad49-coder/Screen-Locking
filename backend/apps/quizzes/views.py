@@ -6,7 +6,7 @@ from django.db import IntegrityError, transaction
 
 from rest_framework import generics, status
 from rest_framework.permissions import IsAuthenticated
-from rest_framework.exceptions import PermissionDenied, NotFound
+from rest_framework.exceptions import PermissionDenied, NotFound, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -16,6 +16,7 @@ from apps.registrations.models import Registration
 from apps.registrations.permissions import IsParticipant
 
 from .models import QuizQuestion, QuizSubmission, QuizSession
+from .ordering import arrange, next_order
 
 from .session_views import (
     validate_quiz_session,
@@ -64,6 +65,13 @@ class ContestTimingView(APIView):
         })
 
 
+def editable_contest(pk):
+    contest = get_object_or_404(Contest.objects.select_for_update(), pk=pk)
+    if contest.status != Contest.Status.DRAFT or contest.quiz_sessions.exists() or contest.quiz_submissions.exists():
+        raise ValidationError("Only unused draft contests can be changed.")
+    return contest
+
+
 class AdminQuizQuestionListCreateView(generics.ListCreateAPIView):
 
     serializer_class = QuizQuestionSerializer
@@ -78,6 +86,14 @@ class AdminQuizQuestionListCreateView(generics.ListCreateAPIView):
     ).prefetch_related("options")
 
 
+    @transaction.atomic
+    def perform_create(self, serializer):
+        contest = editable_contest(serializer.validated_data["contest"].pk)
+        question = serializer.save(order=next_order(contest))
+        arrange(contest)
+        question.refresh_from_db()
+
+
 class AdminQuizQuestionDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     serializer_class = QuizQuestionSerializer
@@ -90,6 +106,39 @@ class AdminQuizQuestionDetailView(generics.RetrieveUpdateDestroyAPIView):
     queryset = QuizQuestion.objects.select_related(
         "contest"
     ).prefetch_related("options")
+
+
+    @transaction.atomic
+    def perform_update(self, serializer):
+        contest = editable_contest(serializer.instance.contest_id)
+        if serializer.validated_data.get("contest", contest).pk != contest.pk:
+            raise ValidationError("Moving questions between contests is not allowed.")
+        question = serializer.save(order=serializer.instance.order)
+        arrange(contest)
+        question.refresh_from_db()
+
+    @transaction.atomic
+    def perform_destroy(self, instance):
+        contest = editable_contest(instance.contest_id)
+        instance.delete()
+        arrange(contest)
+
+
+class BulkDeleteQuestionsView(APIView):
+    permission_classes = [IsAuthenticated, IsAdminRole]
+
+    @transaction.atomic
+    def post(self, request, contest_id):
+        contest = editable_contest(contest_id)
+        ids = request.data.get("ids")
+        if not isinstance(ids, list) or not 1 <= len(ids) <= 1000 or any(type(i) is not int or i < 1 for i in ids):
+            raise ValidationError("Select valid question IDs.")
+        rows = QuizQuestion.objects.filter(contest_id=contest_id, pk__in=ids)
+        if rows.count() != len(set(ids)):
+            raise ValidationError("Question selection is stale or invalid.")
+        rows.delete()
+        arrange(contest)
+        return Response({"count": len(set(ids))})
 
 
 class ParticipantQuizQuestionListView(generics.ListAPIView):
