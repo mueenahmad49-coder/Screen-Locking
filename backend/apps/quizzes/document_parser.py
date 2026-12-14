@@ -12,7 +12,16 @@ def extract_document_text(file):
         reader = PdfReader(file)
         if reader.is_encrypted or len(reader.pages) > 30:
             raise ValueError('Use an unencrypted PDF with at most 30 pages.')
-        return '\n'.join(page.extract_text(extraction_mode='layout') or '' for page in reader.pages)
+        texts = [page.extract_text(extraction_mode='layout') or '' for page in reader.pages]
+        missing = [i for i, text in enumerate(texts) if not text.strip()]
+        if missing:
+            if len(missing) > 10:
+                raise ValueError('Split scanned PDFs into at most 10 scanned pages per upload.')
+            from .ocr import scan_pdf_pages
+            file.seek(0)
+            for i, text in scan_pdf_pages(file.read(), missing).items():
+                texts[i] = text
+        return '\n'.join(texts)
     if ext == '.txt':
         raw = file.read()
         try:

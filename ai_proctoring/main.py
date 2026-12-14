@@ -73,13 +73,13 @@ def detect(file: UploadFile = File(...)):
 
     with model_lock:
         results = model.predict(
-            source=frame,
+          source=frame,
             imgsz=640,
-            conf=0.25,
-            device="cpu",
-            classes=[0, 67, 73],
-            verbose=False
-        )
+              conf=0.15,
+              device="cpu",
+              classes=[0, 67, 73],
+              verbose=False
+              )
 
     detections = []
     person_count = 0

@@ -1,6 +1,7 @@
 
 from rest_framework import serializers
 from .models import Contest
+from .policy import DEFAULT_POLICY
 
 
 class ContestSerializer(serializers.ModelSerializer):
@@ -15,6 +16,7 @@ class ContestSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "title",
+            "exam_policy",
             "description",
             "created_by",
             "start_time",
@@ -38,8 +40,24 @@ class ContestSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
 
+    def validate_exam_policy(self, value):
+        if not isinstance(value, dict) or set(value) - set(DEFAULT_POLICY):
+            raise serializers.ValidationError("Invalid exam policy.")
+        value = {**DEFAULT_POLICY, **value}
+        for k, default in DEFAULT_POLICY.items():
+            if type(value[k]) is not type(default):
+                raise serializers.ValidationError("Invalid setting: " + k)
+        if not 1 <= value['max_warnings'] <= 5 or len(value['allowed_apps']) > 1000:
+            raise serializers.ValidationError("Invalid warning limit or application list.")
+        if value['strict'] and not value['advanced']:
+            raise serializers.ValidationError('Strict mode requires Advanced security.')
+        return value
+
     def validate(self, attrs):
         instance = self.instance
+        if instance and 'exam_policy' in attrs and attrs['exam_policy'] != instance.exam_policy:
+            if instance.status != Contest.Status.DRAFT or instance.quiz_sessions.exists() or instance.quiz_submissions.exists():
+                raise serializers.ValidationError("Security settings are locked after publication or use.")
 
         start_time = attrs.get(
             "start_time",

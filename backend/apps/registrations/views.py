@@ -35,6 +35,9 @@ class RegistrationListCreateView(generics.ListCreateAPIView):
     def perform_create(self, serializer):
       contest = serializer.validated_data["contest"]
 
+      if hasattr(contest, "reattempt_assignment"):
+        raise serializers.ValidationError({"contest": "Private reattempt contest."})
+
       if contest.status != contest.Status.PUBLISHED:
         raise serializers.ValidationError(
             {"contest": "This contest is not published."}

@@ -15,6 +15,8 @@ import {
 
 import type { Contest, ContestData, ContestStatus } from "@/app/types/contests";
 
+import { defaultExamPolicy } from "@/app/types/exam-policy";
+
 const emptyForm = {
   title: "",
   description: "",
@@ -33,6 +35,7 @@ export default function AdminContestsPage() {
   const router = useRouter();
   const { user, loading: authLoading, isAuthenticated } = useAuth();
 
+  const [policy, setPolicy] = useState(defaultExamPolicy);
   const [contests, setContests] = useState<Contest[]>([]);
   const [form, setForm] = useState(emptyForm);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -71,12 +74,14 @@ export default function AdminContestsPage() {
   }, [authLoading, isAuthenticated, user, loadContests]);
 
   function resetForm() {
+    setPolicy(defaultExamPolicy);
     setForm(emptyForm);
     setStatus("DRAFT");
     setEditingId(null);
   }
 
   function handleEdit(contest: Contest) {
+    setPolicy({...defaultExamPolicy, ...contest.exam_policy});
     setEditingId(contest.id);
     setForm({
       title: contest.title,
@@ -113,6 +118,7 @@ export default function AdminContestsPage() {
     }
 
     const data: ContestData = {
+      exam_policy: policy,
       title: form.title,
       description: form.description,
       start_time: new Date(form.start_time).toISOString(),
@@ -331,6 +337,15 @@ export default function AdminContestsPage() {
               </div>
             </div>
 
+            <fieldset className="border rounded p-4 space-y-2" disabled={editingId !== null && contests.find(c=>c.id===editingId)?.status !== "DRAFT"}>
+              <legend className="font-bold">Exam security and question settings</legend>
+              {([ ["clipboard_restrict","Restrict clipboard inside quiz"], ["screenshot_shortcuts","Detect screenshot shortcuts inside quiz"], ["ai_enforce","Enforce AI violations (off = classroom review)"], ["mobile","Mobile phone"], ["book","Books / notes"], ["multiple","Multiple persons"], ["absence","Student absence"], ["shuffle","Enable shuffling"], ["MCQ","Shuffle MCQ questions"], ["options","Shuffle MCQ options"], ["TRUE_FALSE","Shuffle True/False"], ["SHORT","Shuffle short questions"], ["LONG","Shuffle long questions"] ] as const).map(([key,label])=><label key={key} className="block"><input type="checkbox" checked={policy[key]} onChange={e=>setPolicy(p=>({...p,[key]:e.target.checked}))}/> {label}</label>)}
+              <label className="block"><input type="checkbox" checked={policy.submit_on_leave} onChange={e=>setPolicy(p=>({...p,submit_on_leave:e.target.checked}))}/> Automatically submit saved answers on confirmed Leave Quiz (not accidental window closure)</label>
+              <label className="block">Security mode <select className="border p-2" value={policy.strict ? "strict" : policy.advanced ? "advanced" : "normal"} onChange={e=>setPolicy(p=>({...p,advanced:e.target.value!=="normal",strict:e.target.value==="strict"}))}><option value="normal">Normal</option><option value="advanced">Advanced</option><option value="strict">Strict (preview)</option></select></label>
+              <p className="text-sm">Strict requires consent, one monitor and Guard verification; foreground applications outside the allowlist are reported. OS lockdown is not included.</p>
+              <label className="block">Maximum warnings <input type="number" min={1} max={5} value={policy.max_warnings} onChange={e=>setPolicy(p=>({...p,max_warnings:Number(e.target.value)}))}/></label>
+              <div className="grid grid-cols-2 gap-2">{([ ["Calculator","calculator.exe,calculatorapp.exe,calc.exe"],["Word","winword.exe"],["PowerPoint","powerpnt.exe"],["Excel","excel.exe"],["Notepad","notepad.exe,notepad++.exe"],["PDF Reader","acrord32.exe,acrobat.exe,sumatrapdf.exe,foxitpdfreader.exe"],["VS Code","code.exe"],["Terminal","cmd.exe,powershell.exe,pwsh.exe"] ] as const).map(([label,names])=>{const list=names.split(",");return <label key={label}><input type="checkbox" checked={list.every(n=>policy.allowed_apps.split(",").map(x=>x.trim()).includes(n))} onChange={e=>setPolicy(p=>({...p,allowed_apps:[...new Set([...p.allowed_apps.split(",").map(x=>x.trim()).filter(x=>x&&!list.includes(x)),...(e.target.checked?list:[])])].join(",")}))}/> {label}</label>})}</div><label className="block">Allowed application executable names (comma separated)<input className="border w-full" value={policy.allowed_apps} onChange={e=>setPolicy(p=>({...p,allowed_apps:e.target.value}))}/></label>
+            </fieldset>
             <div className="flex flex-wrap gap-3">
               <button
                 type="submit"

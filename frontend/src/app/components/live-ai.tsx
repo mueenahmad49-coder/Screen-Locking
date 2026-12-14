@@ -42,12 +42,8 @@ export default function LiveAI({stream, enabled, onViolation, onBlocked}:{stream
         for(const key of r.alerts) counts[key]=(counts[key]||0)+1;
         const confirmed = r.alerts.filter(key=>counts[key]>=3);
         setAlerts(confirmed);
-        callbacks.current.onBlocked(r.alerts.includes("NO_PERSON"));
-        if(confirmed.includes("NO_PERSON")) callbacks.current.onViolation("AI: NO_PERSON");
-        else if(!r.alerts.includes("NO_PERSON")) {
-          const reason = ["MULTIPLE_PERSONS","MOBILE_PHONE","BOOK_DETECTED"].find(key=>confirmed.includes(key));
-          if(reason) callbacks.current.onViolation(`AI: ${reason}`);
-        }
+        // Temporary classroom policy: display AI alerts without punishment.
+        callbacks.current.onBlocked(false);
       } catch {if(!stopped){callbacks.current.onBlocked(true);setStatus("AI unavailable — retrying");setResult(null);setAlerts([]);for(const key of Object.keys(counts)) counts[key]=0;}}
       finally {if(!stopped) timer=window.setTimeout(()=>void detect(),2000);}
     }

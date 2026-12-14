@@ -107,6 +107,7 @@ export default function DashboardPage() {
                   Review participants&apos; quiz submissions and scores.
                 </p>
               </Link>
+              <Link href="/admin/reattempts" className={cardClass}>Reattempt requests</Link>
               <Link href="/admin/appeals" className={cardClass}><h4 className="text-lg font-semibold">Review Appeals</h4><p>Review requests and marks history.</p></Link>
               <Link href="/admin/submissions" className={cardClass}>
                 <h4 className="text-lg font-semibold">Teacher Grading &amp; Results</h4>
@@ -137,6 +138,7 @@ export default function DashboardPage() {
                 </p>
               </Link>
 
+              <Link href="/reattempts" className={cardClass}>Request reattempt / attempt history</Link>
               <Link href="/my-contests" className={cardClass}>
                 <h4 className="text-lg font-semibold text-slate-900">
                   My Registrations

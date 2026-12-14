@@ -1,4 +1,5 @@
 
+from django.db.models import Q
 from rest_framework import generics
 from rest_framework.permissions import IsAuthenticated
 
@@ -19,7 +20,7 @@ class ContestListCreateView(generics.ListCreateAPIView):
 
         return Contest.objects.filter(
             status=Contest.Status.PUBLISHED
-        )
+        ).filter(Q(reattempt_assignment__isnull=True) | Q(reattempt_assignment__original__participant=user))
 
     def get_permissions(self):
         if self.request.method == "POST":
@@ -43,7 +44,7 @@ class ContestDetailView(generics.RetrieveUpdateDestroyAPIView):
 
         return Contest.objects.filter(
             status=Contest.Status.PUBLISHED
-        )
+        ).filter(Q(reattempt_assignment__isnull=True) | Q(reattempt_assignment__original__participant=user))
 
     def get_permissions(self):
         if self.request.method in ["PUT", "PATCH", "DELETE"]:

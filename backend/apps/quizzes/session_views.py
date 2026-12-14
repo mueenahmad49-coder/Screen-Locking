@@ -20,7 +20,7 @@ from .serializers import (QuizSessionTokenSerializer, QuizViolationSerializer,
     QuizSubmissionCreateSerializer, QuizSubmissionResultSerializer)
 
 
-SESSION_TIMEOUT = 90
+SESSION_TIMEOUT = 30
 
 
 class QuizSessionStartView(APIView):
@@ -41,6 +41,9 @@ class QuizSessionStartView(APIView):
             id=contest_id,
             status=Contest.Status.PUBLISHED,
         )
+
+        if contest.exam_policy.get("strict") and request.data.get("strict_consent") is not True:
+            raise PermissionDenied("Strict exam consent is required.")
 
         now = timezone.now()
 
@@ -90,7 +93,7 @@ class QuizSessionStartView(APIView):
                         resumed.last_heartbeat = now
                         resumed.save(update_fields=["last_heartbeat"])
                         return Response({"message": "Quiz session recovered.", "session_token": str(resumed.session_token),
-                            "heartbeat_interval": 15, "session_timeout": SESSION_TIMEOUT,
+                            "heartbeat_interval": 10, "session_timeout": SESSION_TIMEOUT,
                             "violation_count": QuizViolation.objects.filter(session__contest=contest, session__participant=request.user).count()})
 
                 if QuizSession.objects.filter(
@@ -124,7 +127,7 @@ class QuizSessionStartView(APIView):
             {
                 "message": "Quiz session started successfully.",
                 "session_token": str(session.session_token),
-                "heartbeat_interval": 15,
+                "heartbeat_interval": 10,
                 "session_timeout": SESSION_TIMEOUT,
                 "violation_count": QuizViolation.objects.filter(session__contest=contest, session__participant=request.user).count(),
             },
@@ -168,9 +171,10 @@ class QuizSessionHeartbeatView(APIView):
         if not updated:
             return Response(
                 {
-                    "message": "Quiz session is invalid or expired."
+                    "message": "Quiz session is invalid or expired.",
+                    "is_active": False,
                 },
-                status=status.HTTP_409_CONFLICT,
+                status=status.HTTP_200_OK,
             )
 
         return Response({
@@ -280,9 +284,15 @@ class QuizViolationView(APIView):
             raise PermissionDenied("Quiz session is invalid or expired.")
         if not Registration.objects.filter(contest_id=contest_id, participant=request.user).exists():
             raise PermissionDenied("You are not registered for this contest.")
+        # Temporary classroom policy: AI observations do not count as violations.
+        policy = session.contest.exam_policy
+        reason = data["reason"]
+        ai_kind = {"AI: NO_PERSON":"absence", "AI: MULTIPLE_PERSONS":"multiple", "AI: MOBILE_PHONE":"mobile", "AI: BOOK_DETECTED":"book"}.get(reason)
+        if reason.startswith("AI:") and (not policy.get("ai_enforce") or not policy.get(ai_kind, False)):
+            return Response({"violation_count": events.count(), "terminated": False, "result": None})
         count = events.count()
         result = None
-        if count >= 2 or data["reason"] == "AI: NO_PERSON":
+        if count >= policy.get("max_warnings", 3) - 1:
             submission = QuizSubmissionCreateSerializer(data={"answers": data["answers"]},
                 context={"request": request, "contest": session.contest, "allow_partial_answers": True})
             submission.is_valid(raise_exception=True)

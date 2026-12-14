@@ -34,7 +34,12 @@ from .generation_views import GenerateView
 
 from .appeal_views import ParticipantAppeals, AdminAppeals, AdminAppealDetail, AppealSemanticView
 
+from .reattempt_views import ParticipantReattempts, AdminReattempts, AdminReattemptDecision
+
 urlpatterns = [
+    path("participant/reattempts/", ParticipantReattempts.as_view()),
+    path("admin/reattempts/", AdminReattempts.as_view()),
+    path("admin/reattempts/<int:pk>/", AdminReattemptDecision.as_view()),
     path("admin/appeals/<int:pk>/questions/<int:question>/semantic/", AppealSemanticView.as_view()),
     path("participant/appeals/", ParticipantAppeals.as_view()),
     path("admin/appeals/", AdminAppeals.as_view()),

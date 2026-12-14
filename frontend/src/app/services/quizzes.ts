@@ -1,3 +1,4 @@
+import type { ExamPolicy } from "../types/exam-policy";
 import { apiRequest } from "./api";
 
 import type {
@@ -9,6 +10,7 @@ import type {
 } from "@/app/types/quiz";
 
 export interface ContestTiming {
+    exam_policy?: ExamPolicy;
     server_time: string;
     start_time: string;
     end_time: string;
@@ -72,14 +74,15 @@ export async function createQuizQuestion(
 export async function startQuizSession(
     contestId: number,
     participantId: number,
-    resumeToken?: string
+    resumeToken?: string,
+    strictConsent = false
 ): Promise<QuizSessionResponse> {
 
     return apiRequest<QuizSessionResponse>(
         `/quizzes/contests/${contestId}/session/start/`,
         {
             method: "POST",
-            body: JSON.stringify({participant_id: participantId, resume_token: resumeToken}),
+            body: JSON.stringify({participant_id: participantId, resume_token: resumeToken, strict_consent: strictConsent}),
         }
     );
 }
@@ -158,7 +161,8 @@ export async function getContestTiming(
 export async function submitQuiz(
     contestId: number,
     answers: QuizAnswerInput[],
-    sessionToken: string
+    sessionToken: string,
+    confirmedLeave = false
 ) {
 
     const response = await apiRequest<{
@@ -174,7 +178,7 @@ export async function submitQuiz(
             },
 
             body: JSON.stringify({
-                answers,
+                answers, confirmed_leave: confirmedLeave,
             }),
         }
     );

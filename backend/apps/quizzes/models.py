@@ -311,3 +311,14 @@ class QuizReviewAppeal(models.Model):
     is_valid = models.BooleanField(default=True)
     class Meta:
         constraints = [models.UniqueConstraint(fields=["submission"], condition=models.Q(is_valid=True), name="one_valid_review_per_submission")]
+
+
+class QuizReattempt(models.Model):
+    original = models.OneToOneField(QuizSubmission, on_delete=models.PROTECT, related_name="reattempt_request")
+    new_contest = models.OneToOneField(Contest, null=True, blank=True, on_delete=models.PROTECT, related_name="reattempt_assignment")
+    reason = models.TextField()
+    status = models.CharField(max_length=12, default="PENDING")
+    decision = models.TextField(blank=True, default="")
+    reviewer = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="reattempt_decisions")
+    created_at = models.DateTimeField(auto_now_add=True)
+    decided_at = models.DateTimeField(null=True)

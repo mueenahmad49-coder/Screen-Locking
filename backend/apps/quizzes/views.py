@@ -62,6 +62,7 @@ class ContestTimingView(APIView):
             "start_time": contest.start_time,
             "end_time": contest.end_time,
             "status": timing_status,
+            "exam_policy": contest.exam_policy,
         })
 
 
@@ -246,11 +247,15 @@ class ParticipantQuizSubmissionCreateView(APIView):
             contest_id
         )
 
+        leave = request.data.get("confirmed_leave") is True
+        if leave and not contest.exam_policy.get("submit_on_leave", False):
+            raise PermissionDenied("Automatic submission on leave is not enabled.")
         serializer = QuizSubmissionCreateSerializer(
             data=request.data,
             context={
                 "request": request,
                 "contest": contest,
+                "allow_partial_answers": leave,
             }
         )
 
@@ -285,6 +290,9 @@ class ParticipantQuizSubmissionCreateView(APIView):
                     )
 
                 submission = serializer.save()
+                if leave:
+                    submission.submission_type = "AUTOMATIC"
+                    submission.save(update_fields=["submission_type"])
 
         except IntegrityError:
             return Response(

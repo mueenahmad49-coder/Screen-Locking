@@ -38,3 +38,11 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     def __str__(self):
         return self.email
+
+
+class ExamHandoff(models.Model):
+    digest = models.CharField(max_length=64, unique=True)
+    participant = models.ForeignKey(User, on_delete=models.CASCADE)
+    contest_id = models.PositiveIntegerField()
+    expires_at = models.DateTimeField(db_index=True)
+    used = models.BooleanField(default=False)

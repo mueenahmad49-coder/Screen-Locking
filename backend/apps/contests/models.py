@@ -11,6 +11,9 @@ class Contest(models.Model):
         PUBLISHED = "PUBLISHED", "Published"
         CANCELLED = "CANCELLED", "Cancelled"
 
+    from .policy import default_policy
+    exam_policy = models.JSONField(default=default_policy)
+
     title = models.CharField(max_length=200)
 
     description = models.TextField()

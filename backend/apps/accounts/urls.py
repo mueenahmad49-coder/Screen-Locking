@@ -18,3 +18,6 @@ urlpatterns = [
     path("refresh/", RefreshView.as_view(), name="refresh"),
     path("me/", CurrentUserView.as_view(), name="current-user"),
 ]
+
+from .handoff import IssueHandoff, RedeemHandoff
+urlpatterns += [path("exam-handoff/issue/", IssueHandoff.as_view()), path("exam-handoff/redeem/", RedeemHandoff.as_view())]

@@ -1,4 +1,4 @@
-
+﻿
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL;
 
 let csrfToken: string | null = null;
@@ -127,7 +127,7 @@ export async function apiRequest<T>(
   const data = await response.json().catch(() => null);
 
   if (!response.ok) {
-    let message = "Something went wrong.";
+    let message = `Request failed: HTTP ${response.status} (${endpoint})`;
 
     if (typeof data === "string") {
       message = data;
@@ -156,3 +156,4 @@ export async function apiRequest<T>(
 
   return data as T;
 }
+

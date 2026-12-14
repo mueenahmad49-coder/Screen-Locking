@@ -1,8 +1,10 @@
+import type { ExamPolicy } from "./exam-policy";
 
 export type ContestStatus = "DRAFT" | "PUBLISHED" | "CANCELLED";
 
 export interface Contest {
   id: number;
+  exam_policy?: ExamPolicy;
   title: string;
   description: string;
   start_time: string;
@@ -14,6 +16,7 @@ export interface Contest {
 }
 
 export interface ContestData {
+  exam_policy?: ExamPolicy;
   title: string;
   description: string;
   start_time: string;

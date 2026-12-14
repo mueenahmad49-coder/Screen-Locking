@@ -9,6 +9,7 @@ import {
 } from "react";
 
 import Link from "next/link";
+import {apiRequest} from "@/app/services/api";
 import LiveAI from "@/app/components/live-ai";
 import { useParams } from "next/navigation";
 
@@ -141,9 +142,16 @@ function QuizContent({participantId}: {participantId: number}) {
 
   const [sessionError, setSessionError] =
     useState("");
+  const [recoveryStarted, setRecoveryStarted] = useState<number | null>(null);
+  const [recoveryNow, setRecoveryNow] = useState(0);
+  useEffect(() => {
+    if (recoveryStarted === null) return;
+    const timer = window.setInterval(() => setRecoveryNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [recoveryStarted]);
 
   const [heartbeatInterval, setHeartbeatInterval] =
-    useState(15);
+    useState(10);
 
   const [sessionLoading, setSessionLoading] =
     useState(true);
@@ -168,26 +176,29 @@ function QuizContent({participantId}: {participantId: number}) {
   const confirmingClose = useRef(false);
   const recoveryKey = `quiz-recovery:${participantId}:${contestId}`;
   const [sessionRetry, setSessionRetry] = useState(0);
+  const [recoveryRetry, setRecoveryRetry] = useState(0);
   const [permissionBlocked, setPermissionBlocked] = useState(false);
   const [windowLease, setWindowLease] = useState(false);
   const [leaseConflict, setLeaseConflict] = useState(false);
+  const [guardReady, setGuardReady] = useState(false);
+  const [strictConsent, setStrictConsent] = useState(false);
+  const [focusMessage, setFocusMessage] = useState("");
+  const focusExisting = () => {
+    setFocusMessage("Looking for the original quiz window...");
+    window.postMessage({source:"contest-guard",command:"focusExisting",ownerKey:recoveryKey},location.origin);
+  };
   useEffect(() => {
-    if (!navigator.locks) { setWindowLease(true); return; }
-    let disposed = false;
-    let release: (() => void) | undefined;
-    const controller = new AbortController();
-    void navigator.locks.request(recoveryKey, {signal: controller.signal}, async () => {
-      if (disposed) return;
-      setLeaseConflict(false); setWindowLease(true);
-      await new Promise<void>(resolve => { release = resolve; });
-    }).catch(() => {});
-    const timer = window.setTimeout(() => { if (!release && !disposed) setLeaseConflict(true); }, 700);
-    return () => { disposed = true; controller.abort(); release?.(); window.clearTimeout(timer); };
-  }, [recoveryKey]);
+    const receive = (e: MessageEvent) => {
+      if(e.source===window && e.origin===location.origin && e.data?.source==="guard-focus")
+        setFocusMessage(e.data.focused ? "Original window restored." : "No registered window found. Close the original quiz if it is still open; recovery will retry automatically.");
+    };
+    window.addEventListener("message",receive);
+    return () => window.removeEventListener("message",receive);
+  }, []);
   useEffect(() => {
     if (!windowLease) return;
     try {
-      const saved = JSON.parse(sessionStorage.getItem(recoveryKey) || "null");
+      const saved = JSON.parse(localStorage.getItem(recoveryKey) || "null");
       if (saved?.answers && typeof saved.answers === "object") { answersRef.current = saved.answers; setAnswers(saved.answers); }
     } catch { /* storage unavailable */ }
   }, [windowLease, recoveryKey]);
@@ -559,6 +570,45 @@ function QuizContent({participantId}: {participantId: number}) {
     contestStatus === "ONGOING";
 
 
+  const canPrepare = !!timing && isParticipant && contestAvailable && !accountChanged && !terminated && score === null && !closing;
+  useEffect(() => {
+    setGuardReady(false);
+    if (!canPrepare) return;
+    if (timing?.exam_policy?.strict && !strictConsent) {setSessionError("Strict exam requires your consent.");setSessionLoading(false);return;}
+    if (!timing?.exam_policy?.advanced) { setGuardReady(true); return; }
+    if (!/Chrome\//.test(navigator.userAgent) || /Edg\/|OPR\/|Firefox\//.test(navigator.userAgent)) {
+      setSessionError("Open this exam in normal Google Chrome."); setSessionLoading(false); return;
+    }
+    let finished = false;
+    const receive = (e: MessageEvent) => {
+      if(e.source!==window || e.origin!==location.origin || e.data?.source!=="guard-ready" || finished) return;
+      if(e.data.ready!==true || (timing?.exam_policy?.strict && e.data.strictReady!==true)) return;
+      finished=true; window.clearTimeout(timeout); window.clearInterval(poll);
+      setSessionError(""); setGuardReady(true);
+    };
+    const send=()=>window.postMessage({source:"contest-guard",command:"probe",strict:!!timing?.exam_policy?.strict},location.origin);
+    const poll=window.setInterval(send,500);
+    const timeout=window.setTimeout(()=>{finished=true;window.clearInterval(poll);setSessionError("Secure Exam Guard setup required. Reload the extension and verify the Windows Agent.");setSessionLoading(false);},8000);
+    window.addEventListener("message",receive); send();
+    return ()=>{finished=true;window.clearInterval(poll);window.clearTimeout(timeout);window.removeEventListener("message",receive);};
+  }, [canPrepare, timing?.exam_policy?.advanced, timing?.exam_policy?.strict, strictConsent, sessionRetry]);
+  useEffect(() => {
+    if (!canPrepare || !guardReady) return;
+    if (!navigator.locks) {setSessionError("Browser does not support secure quiz locking.");setSessionLoading(false);return;}
+    let disposed=false;
+    let release: (()=>void)|undefined;
+    const controller=new AbortController();
+    const announce=()=>window.postMessage({source:"contest-guard",command:"registerOwner",ownerKey:recoveryKey},location.origin);
+    let pulse: number|undefined;
+    void navigator.locks.request(recoveryKey,{signal:controller.signal},async()=>{
+      if(disposed)return;
+      setLeaseConflict(false);setWindowLease(true);announce();pulse=window.setInterval(announce,2000);
+      await new Promise<void>(resolve=>{release=resolve;});
+    }).catch(()=>{});
+    const timer=window.setTimeout(()=>{if(!release&&!disposed){setLeaseConflict(true);window.postMessage({source:"contest-guard",command:"focusExisting",ownerKey:recoveryKey},location.origin);}},700);
+    return ()=>{disposed=true;controller.abort();release?.();window.clearTimeout(timer);if(pulse!==undefined)window.clearInterval(pulse);if(release)window.postMessage({source:"contest-guard",command:"unregisterOwner",ownerKey:recoveryKey},location.origin);setWindowLease(false);setLeaseConflict(false);};
+  },[canPrepare,guardReady,recoveryKey]);
+
   useEffect(() => {
     if (!contestAvailable || !isParticipant || accountChanged || terminated || score !== null || sessionError || closing) {
       stopCamera();
@@ -566,11 +616,33 @@ function QuizContent({participantId}: {participantId: number}) {
     }
   }, [contestAvailable, isParticipant, accountChanged, terminated, score, sessionError, closing, stopCamera]);
   const reportAI = (reason: string) => {
+    const policy = timing?.exam_policy;
+    const key = ({"AI: NO_PERSON":"absence", "AI: MULTIPLE_PERSONS":"multiple", "AI: MOBILE_PHONE":"mobile", "AI: BOOK_DETECTED":"book"} as const)[reason as "AI: NO_PERSON"];
+    if (!policy?.ai_enforce || !key || !policy[key]) return;
     if (!isParticipant || !sessionToken || contestStatus !== "ONGOING" || !isFullscreen || !identityValid() || !cameraLive() || warningPending.current || closingRef.current || confirmingClose.current || submissionCompleted.current || submissionInProgress.current) return;
     warningPending.current = true;
     setIncident({id: crypto.randomUUID(), reason, answers: answerPayload(answersRef.current)});
     setWarning(reason);
   };
+  useEffect(() => {
+    const onGuardApp = (e: MessageEvent) => {
+      if (e.source !== window || e.origin !== window.location.origin || e.data?.source !== "guard-agent") return;
+      const app = e.data.app;
+      if (typeof app !== "string" || !/^[a-z0-9.+-]+[.](exe|bin)$/i.test(app)) return;
+      if (!isParticipant || !sessionToken || contestStatus !== "ONGOING" || !identityValid() || incident || closingRef.current || submissionCompleted.current || submissionInProgress.current) return;
+      warningPending.current = true;
+      const reason = "Restricted application running: " + app;
+      setIncident({id: crypto.randomUUID(), reason, answers: answerPayload(answersRef.current)});
+      setWarning(reason);
+    };
+    window.addEventListener("message", onGuardApp);
+    return () => window.removeEventListener("message", onGuardApp);
+  });
+  useEffect(() => {
+    if (!sessionToken || !timing?.exam_policy?.advanced || contestStatus !== "ONGOING") return;
+    const timer = window.setInterval(() => window.postMessage({source:"contest-guard",command:"pollApps"},location.origin),2000);
+    return () => window.clearInterval(timer);
+  }, [sessionToken, timing?.exam_policy?.advanced, contestStatus]);
   // Monitor one incident until the participant explicitly resumes.
   useEffect(() => {
     if (!isParticipant || !sessionToken || !hasEnteredFullscreen ||
@@ -593,7 +665,8 @@ function QuizContent({participantId}: {participantId: number}) {
     };
     const onKey = (event: KeyboardEvent) => {
       const key = event.key.toLowerCase();
-      if (key === "printscreen" || (event.metaKey && event.shiftKey && key === "s")) {
+      if (event.ctrlKey && event.shiftKey && key === "f12") return;
+      if (timing?.exam_policy?.screenshot_shortcuts !== false && (key === "printscreen" || (event.metaKey && event.shiftKey && key === "s"))) {
         if (event.cancelable) event.preventDefault();
         report("Screenshot shortcut detected.");
         return;
@@ -603,7 +676,7 @@ function QuizContent({participantId}: {participantId: number}) {
         c: "Copy", v: "Paste", x: "Cut", a: "Select all",
       };
       let reason = "";
-      if (modifier && Object.prototype.hasOwnProperty.call(clipboardKeys, key)) {
+      if (timing?.exam_policy?.clipboard_restrict !== false && modifier && Object.prototype.hasOwnProperty.call(clipboardKeys, key)) {
         reason = `${clipboardKeys[key]} shortcut detected.`;
       } else if (key === "f12" || (modifier && event.shiftKey && ["i", "j", "c"].includes(key))) {
         reason = "Developer tools shortcut detected.";
@@ -613,9 +686,9 @@ function QuizContent({participantId}: {participantId: number}) {
         reason = "Print shortcut detected.";
       } else if (modifier && key === "s") {
         reason = "Save page shortcut detected.";
-      } else if (key === "insert" && (event.ctrlKey || event.shiftKey)) {
+      } else if (timing?.exam_policy?.clipboard_restrict !== false && key === "insert" && (event.ctrlKey || event.shiftKey)) {
         reason = "Clipboard shortcut detected.";
-      } else if (key === "delete" && event.shiftKey) {
+      } else if (timing?.exam_policy?.clipboard_restrict !== false && key === "delete" && event.shiftKey) {
         reason = "Cut shortcut detected.";
       }
       if (reason) {
@@ -639,6 +712,7 @@ function QuizContent({participantId}: {participantId: number}) {
       drop: "Drop attempt detected.",
     };
     const onBlockedAction = (event: Event) => {
+      if (timing?.exam_policy?.clipboard_restrict === false && ["copy", "paste", "cut"].includes(event.type)) return;
       if (event.cancelable) event.preventDefault();
       report(blockedEvents[event.type]);
     };
@@ -674,7 +748,7 @@ function QuizContent({participantId}: {participantId: number}) {
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("keyup", onKeyUp, true);
     };
-  }, [isParticipant, sessionToken, hasEnteredFullscreen, contestStatus, score, sessionError]);
+  }, [isParticipant, sessionToken, hasEnteredFullscreen, contestStatus, score, sessionError, timing?.exam_policy?.clipboard_restrict, timing?.exam_policy?.screenshot_shortcuts]);
 
   useEffect(() => {
     if (!incident || !sessionToken || !isParticipant || !identityValid()) return;
@@ -685,9 +759,11 @@ function QuizContent({participantId}: {participantId: number}) {
         const response = await reportQuizViolation(contestId, sessionToken, incident.id, incident.reason, incident.answers);
         if (cancelled) return;
         setViolationCount(response.violation_count);
+        if (incident.reason.startsWith("Restricted application running: ")) window.postMessage({source:"contest-guard",command:"ackApp",app:incident.reason.slice("Restricted application running: ".length)},window.location.origin);
         if (response.terminated) {
           submissionCompleted.current = true;
-          try { sessionStorage.removeItem(recoveryKey); } catch {}
+          await releaseGuardAfterSubmission();
+          try { localStorage.removeItem(recoveryKey); } catch {}
           setTerminated(true);
           setSessionToken(null);
           if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
@@ -729,7 +805,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
   useEffect(() => {
 
-    if (!isParticipant || !contestAvailable || !identityValid() || !windowLease) {
+    if (!timing || !isParticipant || !contestAvailable || !identityValid() || !windowLease || !guardReady) {
       return;
     }
 
@@ -740,12 +816,12 @@ function QuizContent({participantId}: {participantId: number}) {
       sessionRequest.current =
         (async () => {
           let savedToken: string | undefined;
-          try { savedToken = JSON.parse(sessionStorage.getItem(recoveryKey) || "null")?.token; } catch {}
+          try { savedToken = JSON.parse(localStorage.getItem(recoveryKey) || "null")?.token; } catch {}
           if (savedToken) {
             // Resume only with the original token, verified by the backend.
-            return startQuizSession(contestId, participantId, savedToken);
+            return startQuizSession(contestId, participantId, savedToken, strictConsent);
           }
-          return startQuizSession(contestId, participantId);
+          return startQuizSession(contestId, participantId, undefined, strictConsent);
         })();
 
     }
@@ -759,8 +835,9 @@ function QuizContent({participantId}: {participantId: number}) {
           return;
         }
 
-        try { sessionStorage.setItem(recoveryKey, JSON.stringify({token: data.session_token, answers: answersRef.current})); } catch {}
+        try { localStorage.setItem(recoveryKey, JSON.stringify({token: data.session_token, answers: answersRef.current})); } catch {}
         setSessionToken(data.session_token);
+        setRecoveryStarted(null);
         setViolationCount(data.violation_count);
 
         setHeartbeatInterval(
@@ -778,6 +855,11 @@ function QuizContent({participantId}: {participantId: number}) {
           return;
         }
 
+        if (err instanceof Error && err.message === "Another quiz window is already active.") {
+          const now = Date.now();
+          setRecoveryStarted(previous => previous ?? now);
+          setRecoveryNow(now);
+        } else { setRecoveryStarted(null); }
         setSessionError(
           err instanceof Error
             ? err.message
@@ -798,18 +880,18 @@ function QuizContent({participantId}: {participantId: number}) {
     contestId,
     isParticipant,
     contestAvailable,
-    participantId, windowLease, sessionRetry, recoveryKey,
+    participantId, windowLease, guardReady, sessionRetry, recoveryRetry, recoveryKey, timing?.exam_policy?.advanced, strictConsent,
   ]);
 
 
   useEffect(() => {
     if (!sessionToken || !windowLease) return;
-    try { sessionStorage.setItem(recoveryKey, JSON.stringify({token: sessionToken, answers})); } catch {}
+    try { localStorage.setItem(recoveryKey, JSON.stringify({token: sessionToken, answers})); } catch {}
   }, [sessionToken, answers, recoveryKey, windowLease]);
   useEffect(() => {
     if (sessionError !== "Another quiz window is already active." || !windowLease || !contestAvailable) return;
     const timer = window.setTimeout(() => {
-      sessionRequest.current = null; setSessionError(""); setSessionLoading(true); setSessionRetry(n => n + 1);
+      sessionRequest.current = null; setSessionError(""); setSessionLoading(true); setRecoveryRetry(n => n + 1);
     }, 5000);
     return () => window.clearTimeout(timer);
   }, [sessionError, windowLease, contestAvailable]);
@@ -835,7 +917,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
       if (
         !identityValid() || heartbeatRunning ||
-        warningPending.current && incident !== null ||
+        
         submissionCompleted.current ||
         submissionInProgress.current ||
         closingRef.current
@@ -852,6 +934,8 @@ function QuizContent({participantId}: {participantId: number}) {
           sessionToken
         );
 
+        if (!cancelled && response.is_active && contestStatus === "ONGOING" && timing?.exam_policy?.advanced) window.postMessage({source:"contest-guard",command:"renew",deadline:endTimestamp,allowedApps:timing.exam_policy.allowed_apps,strict:!!timing.exam_policy.strict},window.location.origin);
+
         if (
           !response.is_active &&
           !cancelled &&
@@ -860,6 +944,7 @@ function QuizContent({participantId}: {participantId: number}) {
           !closingRef.current
         ) {
 
+          window.postMessage({source:"contest-guard",command:"end"},location.origin);
           setSessionError(
             "Your quiz session is no longer active."
           );
@@ -895,6 +980,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
     };
 
+    void heartbeat();
     const interval = window.setInterval(
       () => void heartbeat(),
       heartbeatInterval * 1000
@@ -913,12 +999,18 @@ function QuizContent({participantId}: {participantId: number}) {
     sessionToken,
     heartbeatInterval,
     incident,
+    contestStatus,
+    endTimestamp,
     contestAvailable,
     isParticipant,
     score,
     closing,
   ]);
 
+
+  useEffect(() => {
+    if (score !== null || terminated) window.postMessage({source:"contest-guard",command:"end"},window.location.origin);
+  }, [score, terminated, contestStatus, accountChanged]);
 
   // Close session after contest ends
 
@@ -1049,7 +1141,7 @@ function QuizContent({participantId}: {participantId: number}) {
     const next = {...answersRef.current, [questionId]: optionId};
     answersRef.current = next;
     setAnswers(next);
-    try { sessionStorage.setItem(recoveryKey, JSON.stringify({token: sessionToken, answers: next})); } catch {}
+    try { localStorage.setItem(recoveryKey, JSON.stringify({token: sessionToken, answers: next})); } catch {}
 
   };
 
@@ -1068,7 +1160,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
     if (score === null && sessionToken) {
       confirmingClose.current = true;
-      const confirmed = window.confirm("Leave this quiz? Your unsaved answers will be lost.");
+      const confirmed = window.confirm(timing?.exam_policy?.submit_on_leave ? "Leave and submit your saved answers now? This cannot be undone." : "Leave this quiz? Saved answers and warnings will be retained. The timer continues.");
       confirmingClose.current = false;
       if (!confirmed) return;
     }
@@ -1078,20 +1170,13 @@ function QuizContent({participantId}: {participantId: number}) {
     setClosing(true);
 
     try {
-
-      if (
-        sessionToken &&
-        !submissionCompleted.current
-      ) {
-
-        await endQuizSession(
-          contestId,
-          sessionToken
-        );
-
+      if (score === null && sessionToken && timing?.exam_policy?.submit_on_leave) {
+        await submitQuiz(contestId, answerPayload(answersRef.current), sessionToken, true);
+        submissionCompleted.current = true;
+        try { localStorage.removeItem(recoveryKey); } catch {}
+        await releaseGuardAfterSubmission();
       }
 
-      if (sessionToken) { try { sessionStorage.removeItem(recoveryKey); } catch {} }
       if (document.fullscreenElement) {
         await document.exitFullscreen().catch(() => {});
       }
@@ -1190,7 +1275,8 @@ function QuizContent({participantId}: {participantId: number}) {
 
       submissionCompleted.current = true;
 
-      try { sessionStorage.removeItem(recoveryKey); } catch {}
+      try { localStorage.removeItem(recoveryKey); } catch {}
+      await releaseGuardAfterSubmission();
       setGradingPending(submission.grading_status === "PENDING");
       setScore(submission.score);
 
@@ -1427,7 +1513,11 @@ function QuizContent({participantId}: {participantId: number}) {
 
 
   if (leaseConflict && !windowLease && contestAvailable) {
-    return <main className="flex min-h-screen items-center justify-center p-8"><section className="text-center"><h1 className="text-xl font-bold">Quiz already open</h1><p>Return to the original quiz window. If it closes, this window will retry automatically.</p><button className="mt-4 rounded bg-blue-600 p-3 text-white" onClick={() => {window.opener?.focus(); window.close();}}>Return to Contests</button></section></main>;
+    return <main className="flex min-h-screen items-center justify-center p-8"><section className="text-center"><h1 className="text-xl font-bold">Quiz already open</h1><p>Click Open running quiz to focus the original secure exam. If it closes, this window will retry automatically.</p><button className="mt-4 rounded bg-blue-600 p-3 text-white" onClick={focusExisting}>Open running quiz</button><p role="status" className="mt-3">{focusMessage}</p></section></main>;
+  }
+  if (recoveryStarted !== null && contestAvailable && windowLease && !sessionToken && (!sessionError || sessionError === "Another quiz window is already active.")) {
+    const remaining = Math.max(0, 30 - Math.floor((recoveryNow - recoveryStarted) / 1000));
+    return <main className="flex min-h-screen items-center justify-center bg-slate-900 p-6 text-white"><section className="w-full max-w-lg rounded-xl bg-slate-800 p-8 text-center shadow" role="status"><h1 className="text-2xl font-bold text-blue-300">Recovering Your Quiz</h1><p className="mt-4">Your previous session is still registered. Please wait while we reconnect automatically.</p><p className="my-5 text-4xl font-bold tabular-nums">{remaining > 0 ? `${remaining}s` : "Checking..."}</p><p className="text-sm">Estimated wait. Do not refresh or close this window. We retry every 5 seconds. If the original quiz is still open, return to it.</p><p className="mt-4 text-amber-300">Your exam timer continues. Previously saved answers and warnings are retained.</p><button className="mt-5 rounded bg-blue-700 px-4 py-2" onClick={focusExisting}>Open running quiz</button><p className="mt-2">{focusMessage}</p></section></main>;
   }
   // Block duplicate or invalid quiz sessions
 
@@ -1458,6 +1548,8 @@ function QuizContent({participantId}: {participantId: number}) {
 
           </p>
 
+          {timing?.exam_policy?.strict && !strictConsent && <section className="mt-4"><p>Strict preview checks your foreground application and monitor count during setup. Other Chrome sites are restricted during the exam. You may decline and close the quiz.</p><button className="rounded bg-blue-700 p-2 text-white" onClick={()=>{setStrictConsent(true);setSessionRetry(n=>n+1);}}>I consent to Strict exam checks</button></section>}
+          {timing?.exam_policy?.advanced && <section className="mt-4 space-y-3 text-left"><p>Before starting, allow the exam security setup. No exam session is created until verification succeeds.</p>{sessionError === "Open this exam in normal Google Chrome." && <button className="block text-blue-700 underline" onClick={async()=>{try {const data=await apiRequest<{ticket:string}>("/auth/exam-handoff/issue/",{method:"POST",body:JSON.stringify({contest:Number(contestId)})}); window.location.href=`secureexam://open/${contestId}/${data.ticket}`;}catch(e){setSessionError(e instanceof Error?e.message:"Transfer failed");}}}>Open normal Chrome and switch its account to this participant (allow launcher prompt)</button>}<p>First time: run the supplied Windows setup, load the secure_exam_extension folder at chrome://extensions, and register the Windows Agent. Sign in again in normal Chrome if needed.</p><button className="rounded bg-blue-700 p-2 text-white" onClick={()=>{sessionRequest.current=null;setSessionError("");setSessionRetry(n=>n+1);}}>Verify setup again</button></section>}
           {sessionError === "Another quiz window is already active." && (
             <p className="mt-4 text-sm text-gray-600">
               An existing session is still registered. Retrying every 5 seconds. If the original window is open, return to it. Otherwise recovery will continue after its heartbeat expires.
@@ -1509,7 +1601,7 @@ function QuizContent({participantId}: {participantId: number}) {
   if (contestAvailable && !cameraReady) {
     return <main className="flex min-h-screen items-center justify-center bg-slate-900 p-6 text-white">
       <section className="w-full max-w-lg rounded-xl bg-slate-800 p-8 text-center">
-        <h1 className="text-2xl font-bold">{hasEnteredFullscreen ? "Quiz Paused â€” Camera Unavailable" : "Camera Required"}</h1>
+        <h1 className="text-2xl font-bold">{hasEnteredFullscreen ? "Quiz Paused — Camera Unavailable" : "Camera Required"}</h1>
         <p className="mt-4">Enable your webcam to continue. Camera frames are sent to the local AI service for object detection. No audio or permanent recording.</p>
         <p className="mt-3">{contestStatus === "UPCOMING" ? "Starts in" : "Time remaining"}: {formatTime((contestStatus === "UPCOMING" ? timeUntilStart : remainingTime) ?? 0)}</p>
         <p className="mt-3">Your answers are preserved while the camera is unavailable.</p>
@@ -1530,7 +1622,7 @@ function QuizContent({participantId}: {participantId: number}) {
           <p className="mt-4">{warning}</p>
           <p className="mt-2 text-slate-300">Restricted actions are not allowed during the contest.</p>
           <p className="mt-5 text-sm">Violation Count</p>
-          <p className="text-4xl font-bold text-red-400">{violationCount} / 3</p>
+          <p className="text-4xl font-bold text-red-400">{violationCount} / {timing?.exam_policy?.max_warnings ?? 3}</p>
           <p className="mt-5 text-sm">Time Remaining</p>
           <p className="text-2xl font-bold tabular-nums">{formatTime(remainingTime ?? 0)}</p>
           <p className="mt-3 text-sm text-slate-300">Your selected answers are preserved. The timer continues.</p>
@@ -1641,7 +1733,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
           <div className="mb-5 rounded-lg bg-green-100 p-4 text-green-700">
 
-            Secure Quiz Session Active â€” {isFullscreen ? "Fullscreen Active" : "Fullscreen Inactive"} â€” Warnings: {violationCount} / 3
+            Secure Quiz Session Active — {isFullscreen ? "Fullscreen Active" : "Fullscreen Inactive"} — Warnings: {violationCount} / {timing?.exam_policy?.max_warnings ?? 3}
 
           </div>
 
@@ -1746,7 +1838,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
 
         {contestStatus === "ONGOING" && <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-40 grid grid-cols-2 content-around gap-12 overflow-hidden opacity-20 select-none">
-          {Array.from({length: 8}, (_, i) => <div key={i} className="rotate-[-20deg] text-center text-sm font-bold text-slate-700">{user.email} Â· Contest {contestId}<br />{serverNowMs !== null ? new Date(serverNowMs).toISOString() : ""}</div>)}
+          {Array.from({length: 8}, (_, i) => <div key={i} className="rotate-[-20deg] text-center text-sm font-bold text-slate-700">{user.email} · Contest {contestId}<br />{serverNowMs !== null ? new Date(serverNowMs).toISOString() : ""}</div>)}
         </div>}
         {/* Quiz questions */}
 
@@ -1919,7 +2011,7 @@ function QuizContent({participantId}: {participantId: number}) {
 }
 
 
-export default function ParticipantQuizPage() {
+function ParticipantQuizPageInner() {
   const params = useParams<{ contestId: string }>();
   const {user, loading: authLoading} = useAuth();
   const [popupAllowed, setPopupAllowed] = useState<boolean | null>(null);
@@ -1963,4 +2055,18 @@ export default function ParticipantQuizPage() {
       <QuizContent key={`${params.contestId}-${user.id}`} participantId={user.id} />
     </Suspense>
   );
+}
+export default function ParticipantQuizPage() { return <Suspense fallback={<main>Loading exam...</main>}><ParticipantQuizPageInner /></Suspense>; }
+
+async function releaseGuardAfterSubmission(): Promise<void> {
+  await new Promise<void>(resolve => {
+    let attempts = 0;
+    let timer: number | undefined;
+    const finish = () => { if (timer !== undefined) window.clearInterval(timer); window.removeEventListener("message", receive); resolve(); };
+    const receive = (e: MessageEvent) => { if (e.source === window && e.origin === location.origin && e.data?.source === "guard-release" && e.data.released === true) finish(); };
+    const send = () => { if (++attempts > 8) { finish(); return; } window.postMessage({source:"contest-guard",command:"end"},location.origin); };
+    window.addEventListener("message", receive);
+    timer = window.setInterval(send, 1000);
+    send();
+  });
 }

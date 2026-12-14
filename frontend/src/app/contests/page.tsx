@@ -27,6 +27,8 @@ export default function ContestsPage() {
 
   const quizWindows = useRef<Record<string, Window>>({});
   const isAdmin = user?.role === "ADMIN";
+  const [requestedExam, setRequestedExam] = useState<number | null>(null);
+  useEffect(() => { const x = new URLSearchParams(window.location.search).get("exam"); if(x && /^\d+$/.test(x)) setRequestedExam(Number(x)); }, []);
 
   const loadContests = useCallback(async () => {
     setError("");
@@ -53,7 +55,8 @@ export default function ContestsPage() {
 
   useEffect(() => {
     if (!authLoading && !isAuthenticated) {
-      router.replace("/login");
+      const exam = new URLSearchParams(window.location.search).get("exam");
+      router.replace(exam && /^\d+$/.test(exam) ? `/login?exam=${exam}` : "/login");
     }
   }, [authLoading, isAuthenticated, router]);
 
@@ -63,6 +66,8 @@ export default function ContestsPage() {
       loadContests();
     }
   }, [authLoading, isAuthenticated, loadContests]);
+
+  if (requestedExam && !authLoading && isAdmin) return <main className="p-8"><h1 className="text-xl font-bold">Participant account required</h1><p>Contest {requestedExam}. This Chrome profile is signed in as an administrator. Use a separate Chrome profile with the Guard installed, or explicitly sign in as the participant.</p><Link href={`/login?exam=${requestedExam}`} className="text-blue-700 underline">Sign in as participant (changes this profile session)</Link></main>;
 
   async function handleRegistration(contestId: number) {
     setRegisteringId(contestId);
@@ -199,7 +204,7 @@ function openQuizWindow(contestId: number) {
           </div>
         ) : (
           <div className="grid gap-6 md:grid-cols-2">
-            {contests.map((contest) => (
+            {contests.filter(c => !requestedExam || c.id === requestedExam).map((contest) => (
               <article
                 key={contest.id}
                 className="rounded-xl bg-white p-6 shadow-sm"
