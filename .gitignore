@@ -257,3 +257,24 @@ backend/install_ai_enforcement.py
 quiz-camera-current.txt
 quiz-camera-updated.txt
 quiz-session-recovery.txt
+
+# Local development artifacts
+*.zip
+*.diagnostic-backup
+*.v16-backup
+*_current.txt
+install_guard*.py
+install_secure_exam*.py
+classroom_safety_patch.py
+guard-*-backup-*/
+classroom-safety-backup-*/
+native_build/
+__pycache__/
+*.pyc
+*.pt
+.env
+.env.*
+db.sqlite3
+venv/
+node_modules/
+.next/

@@ -1,9 +1,0 @@
-{
-  "name": "com.secureexam.guard",
-  "description": "Secure Exam Guard diagnostic host",
-  "path": "F:\\FYP\\Sir Ahtsham\\Proof-of-Concept-main\\Proof-of-Concept-main\\secure_exam_agent\\native_build\\dist\\SecureExamGuardHost.exe",
-  "type": "stdio",
-  "allowed_origins": [
-    "chrome-extension://mdonlchgddmcinoledlfkchhkkofepbc/"
-  ]
-}
