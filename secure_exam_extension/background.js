@@ -47,7 +47,11 @@ async function scanApps(l){
  const candidates=l.strict && typeof a.foreground_application==='string' && a.foreground_application!=='chrome.exe' ? [a.foreground_application] : found;
  const eligible=candidates.filter(x=>x===a.foreground_application&&!(l.allowedApps||[]).includes(x.toLowerCase()));
  const app=eligible.find(x=>!(l.reported||[]).includes(x));
- l.reported=(l.reported||[]).filter(x=>eligible.includes(x));
+ // Retain acknowledged apps until a sustained return to Chrome.
+ if(a.foreground_application==='chrome.exe'){
+  l.chromeSince=l.chromeSince||now;
+  if(now-l.chromeSince>=6000)l.reported=[];
+ }else{l.chromeSince=0;}
  l.previous=eligible;
  if(app)return {app,id:'app:'+app};
  return null;

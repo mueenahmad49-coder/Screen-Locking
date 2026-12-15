@@ -21,6 +21,7 @@ class AdminMonitoringView(APIView):
             if key not in rows:
                 u = obj.participant
                 rows[key] = dict(contest_id=obj.contest_id, quiz=obj.contest.title,
+                    max_warnings=obj.contest.exam_policy.get("max_warnings", 5),
                     student_id=u.pk, name=f"{u.first_name} {u.last_name}", email=u.email,
                     registered_at=None, session_status="Not attempted", violations=[],
                     submission_id=None, score=None, submitted_at=None, submission_type=None)

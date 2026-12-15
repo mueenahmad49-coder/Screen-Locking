@@ -629,7 +629,7 @@ function QuizContent({participantId}: {participantId: number}) {
       if (e.source !== window || e.origin !== window.location.origin || e.data?.source !== "guard-agent") return;
       const app = e.data.app;
       if (typeof app !== "string" || !/^[a-z0-9.+-]+[.](exe|bin)$/i.test(app)) return;
-      if (!isParticipant || !sessionToken || contestStatus !== "ONGOING" || !identityValid() || incident || closingRef.current || submissionCompleted.current || submissionInProgress.current) return;
+      if (!isParticipant || !sessionToken || contestStatus !== "ONGOING" || !identityValid() || incident || warningPending.current || closingRef.current || submissionCompleted.current || submissionInProgress.current) return;
       warningPending.current = true;
       const reason = "Restricted application running: " + app;
       setIncident({id: crypto.randomUUID(), reason, answers: answerPayload(answersRef.current)});
