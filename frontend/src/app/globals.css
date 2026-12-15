@@ -122,7 +122,7 @@ button:not(:disabled), summary { cursor: pointer; }
 .pc-breadcrumb { display:flex;align-items:center;gap:9px;font-size:13px;color:#64748b;min-width:0; }
 .pc-breadcrumb span { color:#a4afc0; }
 .pc-breadcrumb strong { color:#22324a;font-weight:650; }
-.pc-topbar-user > span:nth-child(2) { font-weight:650;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.pc-topbar-name { font-weight:650;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .pc-account-label { color:#52617a;background:#f0f3f8;border:1px solid #e4e9f2;border-radius:6px;padding:3px 8px;font-size:11px;font-weight:650; }
 .pc-menu-button,.pc-mobile-close,.pc-mobile-scrim { display:none; }
 .pc-workspace-anonymous { display:block; }
@@ -246,7 +246,7 @@ button:not(:disabled), summary { cursor: pointer; }
   .pc-breadcrumb { font-size:12px;gap:5px; }
   .pc-breadcrumb > span { display:none; }
   .pc-breadcrumb > strong { display:none; }
-  .pc-topbar-user > span:nth-child(2),.pc-account-label { display:none; }
+  .pc-topbar-name,.pc-account-label { display:none; }
   .pc-dashboard-heading { align-items:flex-start;flex-direction:column; }
   .pc-dashboard-heading h1 { font-size:25px; }
   .pc-dashboard-hero { padding:22px;min-height:0; }
@@ -266,3 +266,107 @@ button:not(:disabled), summary { cursor: pointer; }
   .pc-action-card:hover { transform:none; }
   .pc-spinner { animation:none; }
 }
+
+/* V2.6.1 appearance preferences: public and workspace pages only. */
+.pc-theme-switch {
+  display:inline-flex;align-items:center;gap:6px;flex:none;
+  border:1px solid var(--pc-border);border-radius:9px;background:var(--pc-surface);
+  color:var(--pc-muted);padding:0 8px;min-height:36px;line-height:1;
+}
+.pc-theme-switch svg { flex:none; }
+.pc-theme-switch select { border:0;background:transparent;color:inherit;font-size:12px;font-weight:650;padding:7px 1px;cursor:pointer;min-width:63px; }
+.pc-theme-switch:focus-within { outline:2px solid #7691f1;outline-offset:2px; }
+.pc-theme-switch select:focus-visible { outline:none; }
+.pc-auth-main { position:relative;padding-top:78px; }
+.pc-auth-theme { position:absolute;top:20px;right:24px; }
+
+@media(max-width:600px) {
+  .pc-home-header { flex-wrap:wrap; }
+  .pc-home-header nav { flex-wrap:wrap; }
+  .pc-auth-main { padding-top:78px; }
+  .pc-auth-theme { top:15px;right:18px; }
+  .pc-topbar-user { gap:7px; }
+  .pc-topbar .pc-theme-switch { padding:0 5px;gap:3px; }
+  .pc-topbar .pc-theme-switch svg { width:15px;height:15px; }
+  .pc-topbar .pc-theme-switch select { min-width:58px;font-size:11px; }
+}
+
+/* Retain the current exam colors and native safety prompts. These variables
+   deliberately live on public/workspace containers rather than on html/body. */
+:root[data-pc-theme="dark"] :is(.pc-home,.pc-auth,.pc-workspace) {
+  color-scheme:dark;
+  --background:#0e1525;
+  --foreground:#e4eaf6;
+  --pc-navy:#0b1221;
+  --pc-primary:#5268df;
+  --pc-primary-hover:#6177ec;
+  --pc-muted:#a5b4ca;
+  --pc-border:#30405a;
+  --pc-surface:#172236;
+  --pc-raised:#1e2b41;
+  --pc-hover:#253551;
+  --pc-link:#aabaff;
+  --pc-field:#111b2d;
+  background:var(--background);
+  color:var(--foreground);
+}
+/* The landing, sign-in and shared workspace use the same semantic palette. */
+:root[data-pc-theme="dark"] :is(.pc-home,.pc-auth,.pc-workspace) :is(
+  .pc-home-header,.pc-home-features article,.pc-auth-card,.pc-topbar,
+  .pc-action-card,.pc-metric,.pc-monitor-tabs,.pc-role-pill,.pc-secondary-button
+) {
+  background:var(--pc-surface);
+  border-color:var(--pc-border);
+  box-shadow:none;
+}
+:root[data-pc-theme="dark"] :is(.pc-home,.pc-auth,.pc-workspace) :is(
+  .pc-home-hero p,.pc-auth-description,.pc-auth-switch,.pc-auth-card label,
+  .pc-breadcrumb,.pc-role-pill,.pc-section-heading p,.pc-action-card p,
+  .pc-metric p,.pc-monitor-tab,.pc-loading,.pc-secondary-button
+) { color:var(--pc-muted); }
+:root[data-pc-theme="dark"] :is(.pc-home,.pc-auth,.pc-workspace) :is(
+  .pc-brand,.pc-auth-heading,.pc-breadcrumb strong,.pc-section-heading h2,.pc-action-card h3,.pc-metric strong
+) { color:var(--foreground); }
+:root[data-pc-theme="dark"] :is(.pc-home,.pc-auth,.pc-workspace) .pc-brand small { color:var(--pc-muted); }
+:root[data-pc-theme="dark"] :is(.pc-home,.pc-auth,.pc-workspace) :is(.pc-brand-accent,.pc-home-hero h1 span,.pc-action-card:hover .pc-action-arrow) { color:var(--pc-link); }
+:root[data-pc-theme="dark"] :is(.pc-home,.pc-auth,.pc-workspace) :is(.pc-auth-switch,.pc-home-footer,.pc-sidebar,.pc-menu-button) { border-color:var(--pc-border); }
+:root[data-pc-theme="dark"] .pc-workspace .pc-menu-button { color:var(--foreground); }
+:root[data-pc-theme="dark"] :is(.pc-home,.pc-auth,.pc-workspace) :is(.pc-secondary-button:hover,.pc-monitor-tab:hover,.pc-action-card:hover) { background:var(--pc-hover); }
+:root[data-pc-theme="dark"] .pc-workspace .pc-monitor-tab-active,
+:root[data-pc-theme="dark"] .pc-workspace .pc-monitor-tab-active:hover { background:var(--pc-primary);color:white; }
+:root[data-pc-theme="dark"] .pc-workspace :is(.pc-account-label,.pc-count-pill,.pc-status-pill) { background:var(--pc-raised);color:var(--pc-muted);border-color:var(--pc-border); }
+:root[data-pc-theme="dark"] :is(.pc-home,.pc-auth,.pc-workspace) .pc-action-icon { background:#283762;color:#becbff; }
+:root[data-pc-theme="dark"] :is(.pc-home,.pc-workspace) .pc-icon-teal { background:#143b37;color:#8ce8c8; }
+:root[data-pc-theme="dark"] :is(.pc-home,.pc-workspace) .pc-icon-violet { background:#382b56;color:#d9c1ff; }
+:root[data-pc-theme="dark"] :is(.pc-home,.pc-workspace) .pc-icon-amber,
+:root[data-pc-theme="dark"] .pc-workspace .pc-count-warn { background:#49351d;color:#ffdc9a; }
+:root[data-pc-theme="dark"] .pc-workspace .pc-status-active { background:#143b37;color:#8ce8c8; }
+
+/* Existing feature-specific forms, tables, messages and badges use legacy
+   Tailwind classes. Match those utilities only in the themeable UI. */
+:root[data-pc-theme="dark"] :is(.pc-auth,.pc-home,.pc-workspace) :is(.bg-white,.bg-gray-50,.bg-slate-50) { background-color:var(--pc-surface); }
+:root[data-pc-theme="dark"] :is(.pc-auth,.pc-home,.pc-workspace) :is(.bg-slate-100,.bg-gray-100,.bg-slate-200) { background-color:var(--pc-raised); }
+:root[data-pc-theme="dark"] :is(.pc-auth,.pc-home,.pc-workspace) :is(.text-slate-900,.text-slate-800,.text-slate-700,.text-gray-900,.text-gray-700) { color:var(--foreground); }
+:root[data-pc-theme="dark"] :is(.pc-auth,.pc-home,.pc-workspace) :is(.text-slate-500,.text-slate-600,.text-gray-500,.text-gray-600) { color:var(--pc-muted); }
+:root[data-pc-theme="dark"] :is(.pc-auth,.pc-home,.pc-workspace) :is(.text-blue-600,.text-blue-700,.text-blue-800) { color:var(--pc-link); }
+:root[data-pc-theme="dark"] :is(.pc-auth,.pc-home,.pc-workspace) :is(.border,.border-t,.border-b,.border-gray-200,.border-gray-300,.border-slate-100,.border-slate-200,.border-slate-300) { border-color:var(--pc-border); }
+:root[data-pc-theme="dark"] :is(.pc-auth,.pc-home,.pc-workspace) :is(.bg-blue-50,.bg-blue-100) { background-color:#26375c; }
+:root[data-pc-theme="dark"] :is(.pc-auth,.pc-home,.pc-workspace) :is(.bg-green-50,.bg-green-100) { background-color:#17382f; }
+:root[data-pc-theme="dark"] :is(.pc-auth,.pc-home,.pc-workspace) :is(.text-green-600,.text-green-700,.text-green-800) { color:#88e3b3; }
+:root[data-pc-theme="dark"] :is(.pc-auth,.pc-home,.pc-workspace) :is(.bg-red-50,.bg-red-100) { background-color:#482731; }
+:root[data-pc-theme="dark"] :is(.pc-auth,.pc-home,.pc-workspace) :is(.text-red-600,.text-red-700) { color:#ffb5bb; }
+:root[data-pc-theme="dark"] :is(.pc-auth,.pc-home,.pc-workspace) :is(.bg-amber-50,.bg-yellow-100) { background-color:#45351d; }
+:root[data-pc-theme="dark"] :is(.pc-auth,.pc-home,.pc-workspace) :is(.text-amber-700,.text-yellow-700) { color:#ffdc9a; }
+:root[data-pc-theme="dark"] .pc-workspace .pc-workspace-content > main { background:transparent; }
+:root[data-pc-theme="dark"] .pc-workspace .pc-workspace-content h1 { color:var(--foreground); }
+:root[data-pc-theme="dark"] .pc-workspace .pc-workspace-content :is(section,article,div)[class*="bg-white"][class*="shadow"] { border-color:var(--pc-border);box-shadow:none; }
+:root[data-pc-theme="dark"] .pc-workspace .pc-workspace-content article[class*="border"] { background:var(--pc-surface);border-color:var(--pc-border); }
+:root[data-pc-theme="dark"] .pc-workspace .pc-workspace-content th { background:var(--pc-raised);color:var(--pc-muted); }
+:root[data-pc-theme="dark"] .pc-workspace .pc-workspace-content tbody > tr { border-color:var(--pc-border); }
+:root[data-pc-theme="dark"] .pc-workspace .pc-workspace-content tbody > tr:hover { background:var(--pc-field); }
+:root[data-pc-theme="dark"] :is(.pc-workspace-content,.pc-auth-card) :is(input:not([type="checkbox"],[type="radio"],[type="range"],[type="file"]),textarea,select) { background:var(--pc-field);color:var(--foreground);border-color:var(--pc-border); }
+:root[data-pc-theme="dark"] :is(.pc-workspace-content,.pc-auth-card) :is(input,textarea)::placeholder { color:#93a3bb; }
+:root[data-pc-theme="dark"] :is(.pc-workspace-content,.pc-auth-card) :is(input,textarea,select):focus { border-color:#879cff; }
+:root[data-pc-theme="dark"] :is(.pc-auth,.pc-home,.pc-workspace) :is(.hover\:bg-gray-100,.hover\:bg-gray-50,.hover\:bg-slate-50,.hover\:bg-blue-100):hover { background-color:var(--pc-hover); }
+:root[data-pc-theme="dark"] :is(.pc-auth,.pc-home,.pc-workspace) .hover\:bg-red-100:hover { background-color:#61323f; }
+:root[data-pc-theme="dark"] .pc-theme-switch select option { background:var(--pc-surface);color:var(--foreground); }

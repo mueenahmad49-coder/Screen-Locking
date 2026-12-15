@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { ThemeSwitch } from "@/app/components/theme-provider";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { useAuth } from "@/app/hooks/use-auth";
@@ -64,7 +65,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
     </aside>}
     {user && menuOpen && <button type="button" className="pc-mobile-scrim" onClick={() => setMenuOpen(false)} aria-label="Close navigation"/>}
     <div className="pc-workspace-body">
-      {user && <header className="pc-topbar"><div className="pc-topbar-title"><button className="pc-menu-button" aria-label="Open navigation" aria-expanded={menuOpen} type="button" onClick={() => setMenuOpen(v => !v)}><UiIcon name="menu"/></button><span className="pc-breadcrumb">{isAdmin ? "Administration" : "Participant portal"} <span>/</span> <strong>{current?.label ?? "Workspace"}</strong></span></div><div className="pc-topbar-user"><span className="pc-avatar pc-avatar-small">{initials || "PC"}</span><span>{user.first_name || user.email}</span><span className="pc-account-label">{isAdmin ? "Admin" : "Participant"}</span></div></header>}
+      {user && <header className="pc-topbar"><div className="pc-topbar-title"><button className="pc-menu-button" aria-label="Open navigation" aria-expanded={menuOpen} type="button" onClick={() => setMenuOpen(v => !v)}><UiIcon name="menu"/></button><span className="pc-breadcrumb">{isAdmin ? "Administration" : "Participant portal"} <span>/</span> <strong>{current?.label ?? "Workspace"}</strong></span></div><div className="pc-topbar-user"><ThemeSwitch/><span className="pc-avatar pc-avatar-small">{initials || "PC"}</span><span className="pc-topbar-name">{user.first_name || user.email}</span><span className="pc-account-label">{isAdmin ? "Admin" : "Participant"}</span></div></header>}
       <div className="pc-workspace-content">{children}</div>
     </div>
   </div>;

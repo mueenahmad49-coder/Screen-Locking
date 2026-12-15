@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ThemeSwitch } from "@/app/components/theme-provider";
 import type { ReactNode } from "react";
 import { Brand, UiIcon } from "@/app/components/brand";
 
@@ -17,6 +18,6 @@ export function AuthShell({ children }: { children: ReactNode }) {
       </div>
       <footer>ProctorContest · Online assessment platform</footer>
     </aside>
-    <div className="pc-auth-main"><Link href="/" className="pc-auth-mobile-brand"><Brand/></Link><div className="pc-auth-card">{children}</div></div>
+    <div className="pc-auth-main"><div className="pc-auth-theme"><ThemeSwitch/></div><Link href="/" className="pc-auth-mobile-brand"><Brand/></Link><div className="pc-auth-card">{children}</div></div>
   </main>;
 }
