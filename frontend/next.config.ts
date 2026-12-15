@@ -25,7 +25,7 @@ const nextConfig: NextConfig = {
     return [
       {
         source: "/api/v1/:path*",
-        destination: `${backend}/api/v1/:path*`,
+        destination: `${backend}/api/v1/:path*/`,
       },
     ];
   },
