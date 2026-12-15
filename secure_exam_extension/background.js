@@ -1,7 +1,7 @@
 const dnr=chrome.declarativeNetRequest, ids=[7301,7302,7303];
 let queue=Promise.resolve(); const serial=f=>{const p=queue.then(f);queue=p.catch(console.error);return p;};
-const examPath=/^http:\/\/(localhost|127\.0\.0\.1):3000\/contests\/(\d+)\/quiz\/?(?:[?#].*)?$/;
-const localPath=/^http:\/\/(localhost|127\.0\.0\.1):3000\/(?:contests\/?|dashboard\/?|login\/?)(?:[?#].*)?$/;
+const examPath=/^(http:\/\/(?:localhost|127\.0\.0\.1):3000|https:\/\/proctor-contest\.vercel\.app)\/contests\/(\d+)\/quiz\/?(?:[?#].*)?$/;
+const localPath=/^(http:\/\/(?:localhost|127\.0\.0\.1):3000|https:\/\/proctor-contest\.vercel\.app)\/(?:contests\/?|dashboard\/?|login\/?)(?:[?#].*)?$/;
 async function lease(){return (await chrome.storage.session.get('lease')).lease;}
 let cursorPort=null, cursorDisabled=false;
 function releaseCursor(){try{cursorPort?.postMessage({command:'cursorStop'});}catch{} }
@@ -28,13 +28,13 @@ async function stop(){
  await Promise.allSettled(tabs.map(async t=>{
   if(t.url?.startsWith(chrome.runtime.getURL('denied.html')+'#')){
    const u=t.url.slice(chrome.runtime.getURL('denied.html').length+1);
-   if(/^http:\/\/(localhost|127[.]0[.]0[.]1):3000\/exam-handoff(?:[?#]|$)/.test(u)){await chrome.tabs.update(t.id,{url:'http://localhost:3000/exam-handoff'});}else if(/^https?:\/\//.test(u))await chrome.tabs.update(t.id,{url:u});
+   if(/^(http:\/\/(localhost|127[.]0[.]0[.]1):3000|https:\/\/proctor-contest[.]vercel[.]app)\/exam-handoff(?:[?#]|$)/.test(u)){await chrome.tabs.update(t.id,{url:new URL(u).origin+'/exam-handoff'});}else if(/^https?:\/\//.test(u))await chrome.tabs.update(t.id,{url:u});
   }else if(/^https?:\/\//.test(t.url||'')){
    await chrome.scripting.executeScript({target:{tabId:t.id},func:()=>document.getElementById('secure-exam-guard-overlay')?.remove()});
   }
  }));
 }
-async function rules(l){const allowed=[l.tab].filter(Number.isInteger);const add=[{id:7301,priority:1,action:{type:'redirect',redirect:{regexSubstitution:chrome.runtime.getURL('denied.html')+'#\\0'}},condition:{regexFilter:'^https?://.*',resourceTypes:['main_frame']}}];if(allowed.length)add.push({id:7302,priority:2,action:{type:'allow'},condition:{regexFilter:'^http://(localhost|127[.]0[.]0[.]1):3000/(contests(/[0-9]+/quiz)?/?|dashboard/?|login/?)([?#].*)?$',resourceTypes:['main_frame'],tabIds:allowed}});if(l.tab===null)add.push({id:7303,priority:3,action:{type:'allow'},condition:{regexFilter:'^http://(localhost|127[.]0[.]0[.]1):3000/(contests(/'+l.contest+'/quiz)?/?|dashboard/?|login/?)([?#].*)?$',resourceTypes:['main_frame']}});await dnr.updateSessionRules({removeRuleIds:ids,addRules:add});}
+async function rules(l){const allowed=[l.tab].filter(Number.isInteger);const add=[{id:7301,priority:1,action:{type:'redirect',redirect:{regexSubstitution:chrome.runtime.getURL('denied.html')+'#\\0'}},condition:{regexFilter:'^https?://.*',resourceTypes:['main_frame']}}];if(allowed.length)add.push({id:7302,priority:2,action:{type:'allow'},condition:{regexFilter:'^(http://(localhost|127[.]0[.]0[.]1):3000|https://proctor-contest[.]vercel[.]app)/(contests(/[0-9]+/quiz)?/?|dashboard/?|login/?)([?#].*)?$',resourceTypes:['main_frame'],tabIds:allowed}});if(l.tab===null)add.push({id:7303,priority:3,action:{type:'allow'},condition:{regexFilter:'^(http://(localhost|127[.]0[.]0[.]1):3000|https://proctor-contest[.]vercel[.]app)/(contests(/'+l.contest+'/quiz)?/?|dashboard/?|login/?)([?#].*)?$',resourceTypes:['main_frame']}});await dnr.updateSessionRules({removeRuleIds:ids,addRules:add});}
 async function publish(l){await chrome.storage.session.set({lease:l});await chrome.storage.local.set({guardState:l});await chrome.alarms.create('guard-expiry',{when:l.expires});}
 async function cover(l){for(const t of await chrome.tabs.query({})){if(!/^https?:\/\//.test(t.url||'')||t.id===l.tab)continue;try{await chrome.scripting.executeScript({target:{tabId:t.id},files:['content.js']});}catch(e){console.warn('Cannot cover tab',t.id,e);if(!(l.tab===null&&(localPath.test(t.url)||examPath.exec(t.url||'')?.[2]===l.contest)))await chrome.tabs.update(t.id,{url:chrome.runtime.getURL('denied.html')+'#'+t.url}).catch(()=>{});}}}
 async function scanApps(l){
