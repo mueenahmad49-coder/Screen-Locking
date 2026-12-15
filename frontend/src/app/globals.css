@@ -295,18 +295,18 @@ button:not(:disabled), summary { cursor: pointer; }
    deliberately live on public/workspace containers rather than on html/body. */
 :root[data-pc-theme="dark"] :is(.pc-home,.pc-auth,.pc-workspace) {
   color-scheme:dark;
-  --background:#0e1525;
-  --foreground:#e4eaf6;
-  --pc-navy:#0b1221;
-  --pc-primary:#5268df;
-  --pc-primary-hover:#6177ec;
-  --pc-muted:#a5b4ca;
-  --pc-border:#30405a;
-  --pc-surface:#172236;
-  --pc-raised:#1e2b41;
-  --pc-hover:#253551;
-  --pc-link:#aabaff;
-  --pc-field:#111b2d;
+  --background:#000000;
+  --foreground:#f1f1f1;
+  --pc-navy:#0a0a0a;
+  --pc-primary:#f2f2f2;
+  --pc-primary-hover:#d9d9d9;
+  --pc-muted:#b0b0b0;
+  --pc-border:#303030;
+  --pc-surface:#121212;
+  --pc-raised:#1c1c1c;
+  --pc-hover:#242424;
+  --pc-link:#dedede;
+  --pc-field:#0c0c0c;
   background:var(--background);
   color:var(--foreground);
 }
@@ -333,11 +333,11 @@ button:not(:disabled), summary { cursor: pointer; }
 :root[data-pc-theme="dark"] .pc-workspace .pc-menu-button { color:var(--foreground); }
 :root[data-pc-theme="dark"] :is(.pc-home,.pc-auth,.pc-workspace) :is(.pc-secondary-button:hover,.pc-monitor-tab:hover,.pc-action-card:hover) { background:var(--pc-hover); }
 :root[data-pc-theme="dark"] .pc-workspace .pc-monitor-tab-active,
-:root[data-pc-theme="dark"] .pc-workspace .pc-monitor-tab-active:hover { background:var(--pc-primary);color:white; }
+:root[data-pc-theme="dark"] .pc-workspace .pc-monitor-tab-active:hover { background:var(--pc-primary);color:#101010; }
 :root[data-pc-theme="dark"] .pc-workspace :is(.pc-account-label,.pc-count-pill,.pc-status-pill) { background:var(--pc-raised);color:var(--pc-muted);border-color:var(--pc-border); }
-:root[data-pc-theme="dark"] :is(.pc-home,.pc-auth,.pc-workspace) .pc-action-icon { background:#283762;color:#becbff; }
+:root[data-pc-theme="dark"] :is(.pc-home,.pc-auth,.pc-workspace) .pc-action-icon { background:#252525;color:#e6e6e6; }
 :root[data-pc-theme="dark"] :is(.pc-home,.pc-workspace) .pc-icon-teal { background:#143b37;color:#8ce8c8; }
-:root[data-pc-theme="dark"] :is(.pc-home,.pc-workspace) .pc-icon-violet { background:#382b56;color:#d9c1ff; }
+:root[data-pc-theme="dark"] :is(.pc-home,.pc-workspace) .pc-icon-violet { background:#292929;color:#d8d8d8; }
 :root[data-pc-theme="dark"] :is(.pc-home,.pc-workspace) .pc-icon-amber,
 :root[data-pc-theme="dark"] .pc-workspace .pc-count-warn { background:#49351d;color:#ffdc9a; }
 :root[data-pc-theme="dark"] .pc-workspace .pc-status-active { background:#143b37;color:#8ce8c8; }
@@ -350,7 +350,7 @@ button:not(:disabled), summary { cursor: pointer; }
 :root[data-pc-theme="dark"] :is(.pc-auth,.pc-home,.pc-workspace) :is(.text-slate-500,.text-slate-600,.text-gray-500,.text-gray-600) { color:var(--pc-muted); }
 :root[data-pc-theme="dark"] :is(.pc-auth,.pc-home,.pc-workspace) :is(.text-blue-600,.text-blue-700,.text-blue-800) { color:var(--pc-link); }
 :root[data-pc-theme="dark"] :is(.pc-auth,.pc-home,.pc-workspace) :is(.border,.border-t,.border-b,.border-gray-200,.border-gray-300,.border-slate-100,.border-slate-200,.border-slate-300) { border-color:var(--pc-border); }
-:root[data-pc-theme="dark"] :is(.pc-auth,.pc-home,.pc-workspace) :is(.bg-blue-50,.bg-blue-100) { background-color:#26375c; }
+:root[data-pc-theme="dark"] :is(.pc-auth,.pc-home,.pc-workspace) :is(.bg-blue-50,.bg-blue-100) { background-color:#262626; }
 :root[data-pc-theme="dark"] :is(.pc-auth,.pc-home,.pc-workspace) :is(.bg-green-50,.bg-green-100) { background-color:#17382f; }
 :root[data-pc-theme="dark"] :is(.pc-auth,.pc-home,.pc-workspace) :is(.text-green-600,.text-green-700,.text-green-800) { color:#88e3b3; }
 :root[data-pc-theme="dark"] :is(.pc-auth,.pc-home,.pc-workspace) :is(.bg-red-50,.bg-red-100) { background-color:#482731; }
@@ -365,8 +365,38 @@ button:not(:disabled), summary { cursor: pointer; }
 :root[data-pc-theme="dark"] .pc-workspace .pc-workspace-content tbody > tr { border-color:var(--pc-border); }
 :root[data-pc-theme="dark"] .pc-workspace .pc-workspace-content tbody > tr:hover { background:var(--pc-field); }
 :root[data-pc-theme="dark"] :is(.pc-workspace-content,.pc-auth-card) :is(input:not([type="checkbox"],[type="radio"],[type="range"],[type="file"]),textarea,select) { background:var(--pc-field);color:var(--foreground);border-color:var(--pc-border); }
-:root[data-pc-theme="dark"] :is(.pc-workspace-content,.pc-auth-card) :is(input,textarea)::placeholder { color:#93a3bb; }
-:root[data-pc-theme="dark"] :is(.pc-workspace-content,.pc-auth-card) :is(input,textarea,select):focus { border-color:#879cff; }
+:root[data-pc-theme="dark"] :is(.pc-workspace-content,.pc-auth-card) :is(input,textarea)::placeholder { color:#a0a0a0; }
+:root[data-pc-theme="dark"] :is(.pc-workspace-content,.pc-auth-card) :is(input,textarea,select):focus { border-color:#d1d1d1; }
 :root[data-pc-theme="dark"] :is(.pc-auth,.pc-home,.pc-workspace) :is(.hover\:bg-gray-100,.hover\:bg-gray-50,.hover\:bg-slate-50,.hover\:bg-blue-100):hover { background-color:var(--pc-hover); }
 :root[data-pc-theme="dark"] :is(.pc-auth,.pc-home,.pc-workspace) .hover\:bg-red-100:hover { background-color:#61323f; }
 :root[data-pc-theme="dark"] .pc-theme-switch select option { background:var(--pc-surface);color:var(--foreground); }
+
+/* V2.6.2: neutral black appearance, including the previously blue hero.
+   Only dark public/workspace pages are affected; the exam UI is untouched. */
+:root[data-pc-theme="dark"] :is(.pc-home,.pc-auth,.pc-workspace) :is(.pc-auth-aside,.pc-dashboard-hero,.pc-home-preview) {
+  background:radial-gradient(ellipse at 97% 8%,#303030 0%,transparent 55%),linear-gradient(130deg,#181818,#0e0e0e);
+  border:1px solid #303030;
+  box-shadow:none;
+}
+:root[data-pc-theme="dark"] :is(.pc-home,.pc-auth,.pc-workspace) :is(.pc-auth-story h2 span,.pc-home-hero h1 span,.pc-brand-accent) { color:#cecece; }
+:root[data-pc-theme="dark"] :is(.pc-home,.pc-auth,.pc-workspace) :is(.pc-auth-story > p,.pc-auth-feature-list > div,.pc-auth-feature-list svg,.pc-auth-aside footer,.pc-dashboard-hero p,.pc-workflow-icon,.pc-workflow-number,.pc-sidebar-role,.pc-nav-item,.pc-nav-item svg,.pc-sidebar-account small,.pc-signout) { color:#b9b9b9; }
+:root[data-pc-theme="dark"] :is(.pc-home,.pc-auth,.pc-workspace) .pc-mark { background:linear-gradient(145deg,#454545,#242424);border:1px solid #555;box-shadow:none;color:#f5f5f5; }
+:root[data-pc-theme="dark"] :is(.pc-home,.pc-auth,.pc-workspace) .pc-avatar { background:#303030;color:#eee; }
+:root[data-pc-theme="dark"] :is(.pc-home,.pc-auth,.pc-workspace) :is(.pc-hero-ring,.pc-hero-symbol) { border-color:#ffffff2b; }
+:root[data-pc-theme="dark"] .pc-workspace .pc-hero-symbol { color:#e4e4e4;background:#ffffff0c; }
+:root[data-pc-theme="dark"] .pc-auth .pc-auth-aside::before,
+:root[data-pc-theme="dark"] .pc-auth .pc-auth-aside::after { border-color:#ffffff19; }
+:root[data-pc-theme="dark"] .pc-home .pc-home-preview li { border-color:#414141; }
+:root[data-pc-theme="dark"] .pc-home .pc-workflow-icon { background:#ffffff0d; }
+:root[data-pc-theme="dark"] .pc-workspace .pc-nav-active,
+:root[data-pc-theme="dark"] .pc-workspace .pc-nav-active:hover { background:#282828;color:#fff;box-shadow:inset 3px 0 #a0a0a0; }
+:root[data-pc-theme="dark"] .pc-workspace .pc-nav-active svg { color:#f5f5f5; }
+:root[data-pc-theme="dark"] .pc-workspace .pc-action-arrow { color:#999; }
+:root[data-pc-theme="dark"] :is(.pc-home,.pc-auth,.pc-workspace) :is(.pc-primary-button,.pc-hero-button) { background:#f2f2f2;color:#111;border-color:#f2f2f2;box-shadow:none; }
+:root[data-pc-theme="dark"] :is(.pc-home,.pc-auth,.pc-workspace) :is(.pc-primary-button:hover:not(:disabled),.pc-hero-button:hover) { background:#d9d9d9;color:#111; }
+:root[data-pc-theme="dark"] .pc-workspace :is(.bg-blue-600,.bg-blue-700,.bg-blue-800) { background:#e8e8e8;color:#141414; }
+:root[data-pc-theme="dark"] .pc-workspace :is(.hover\:bg-blue-700,.hover\:bg-blue-800):hover { background:#cfcfcf;color:#111; }
+:root[data-pc-theme="dark"] .pc-workspace .pc-contest-card { border-top-color:#606060!important; }
+:root[data-pc-theme="dark"] :is(.pc-home,.pc-auth,.pc-workspace) :is(a,button,input,textarea,select):focus-visible { outline-color:#bcbcbc; }
+:root[data-pc-theme="dark"] :is(.pc-home,.pc-auth,.pc-workspace) .pc-theme-switch:focus-within { outline-color:#bcbcbc; }
+:root[data-pc-theme="dark"] .pc-auth-card input:focus { box-shadow:0 0 0 3px #ffffff15; }
