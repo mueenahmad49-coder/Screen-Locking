@@ -11,6 +11,8 @@ import {
 import Link from "next/link";
 import {apiRequest} from "@/app/services/api";
 import LiveAI from "@/app/components/live-ai";
+import CameraIndicator from "@/app/components/camera-indicator";
+import { AI_DETECTION_ENABLED } from "@/app/types/ai-camera-mode";
 import { useParams } from "next/navigation";
 
 import { useAuth } from "@/app/hooks/use-auth";
@@ -170,9 +172,9 @@ function QuizContent({participantId}: {participantId: number}) {
   const [retry, setRetry] = useState(0);
   const answersRef = useRef(answers);
 
-  const aiBlocked = useRef(true);
-  const [aiPaused, setAiPaused] = useState(true);
-  const updateAIBlocked = (blocked: boolean) => { aiBlocked.current = blocked; setAiPaused(blocked); };
+  const aiBlocked = useRef(AI_DETECTION_ENABLED);
+  const [aiPaused, setAiPaused] = useState(AI_DETECTION_ENABLED);
+  const updateAIBlocked = (blocked: boolean) => { const waiting = AI_DETECTION_ENABLED && blocked; aiBlocked.current = waiting; setAiPaused(waiting); };
   const confirmingClose = useRef(false);
   const recoveryKey = `quiz-recovery:${participantId}:${contestId}`;
   const [sessionRetry, setSessionRetry] = useState(0);
@@ -570,7 +572,9 @@ function QuizContent({participantId}: {participantId: number}) {
     contestStatus === "ONGOING";
 
 
-  const canPrepare = !!timing && isParticipant && contestAvailable && !accountChanged && !terminated && score === null && !closing;
+  // Automatic AI enforcement is not offered in this release. Do not silently downgrade an exam that requires it.
+  const requiresUnavailableAI = !!timing?.exam_policy?.ai_enforce;
+  const canPrepare = !!timing && isParticipant && contestAvailable && !requiresUnavailableAI && !accountChanged && !terminated && score === null && !closing;
   useEffect(() => {
     setGuardReady(false);
     if (!canPrepare) return;
@@ -805,7 +809,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
   useEffect(() => {
 
-    if (!timing || !isParticipant || !contestAvailable || !identityValid() || !windowLease || !guardReady) {
+    if (!timing || requiresUnavailableAI || !isParticipant || !contestAvailable || !identityValid() || !windowLease || !guardReady) {
       return;
     }
 
@@ -880,7 +884,7 @@ function QuizContent({participantId}: {participantId: number}) {
     contestId,
     isParticipant,
     contestAvailable,
-    participantId, windowLease, guardReady, sessionRetry, recoveryRetry, recoveryKey, timing?.exam_policy?.advanced, strictConsent,
+    participantId, windowLease, guardReady, sessionRetry, recoveryRetry, recoveryKey, timing?.exam_policy?.advanced, strictConsent, requiresUnavailableAI,
   ]);
 
 
@@ -1574,6 +1578,10 @@ function QuizContent({participantId}: {participantId: number}) {
   }
 
 
+  if (contestAvailable && requiresUnavailableAI && !sessionToken) {
+    return <main className="flex min-h-screen items-center justify-center bg-gray-100 p-6"><section role="alert" className="w-full max-w-lg rounded-xl bg-white p-8 text-center shadow"><h1 className="text-2xl font-bold">AI enforcement unavailable</h1><p className="mt-4">This contest requires automatic AI enforcement, which is not available in the current release. Ask your teacher for a camera-only contest. No exam session has been started.</p><button onClick={() => void handleCloseQuiz()} className="mt-6 rounded-lg bg-blue-600 px-6 py-3 text-white">Back to Contests</button></section></main>;
+  }
+
   // Wait until backend grants a session
 
   if (
@@ -1602,7 +1610,7 @@ function QuizContent({participantId}: {participantId: number}) {
     return <main className="flex min-h-screen items-center justify-center bg-slate-900 p-6 text-white">
       <section className="w-full max-w-lg rounded-xl bg-slate-800 p-8 text-center">
         <h1 className="text-2xl font-bold">{hasEnteredFullscreen ? "Quiz Paused — Camera Unavailable" : "Camera Required"}</h1>
-        <p className="mt-4">Enable your webcam to continue. Camera frames are sent to the local AI service for object detection. No audio or permanent recording.</p>
+        <p className="mt-4">Enable your webcam to continue. {AI_DETECTION_ENABLED ? "Video frames are sent to the configured AI service for review-only detection. No audio is collected by this page." : "Camera health is checked locally. AI object detection is not enabled; this page does not upload or record video or audio."}</p>
         <p className="mt-3">{contestStatus === "UPCOMING" ? "Starts in" : "Time remaining"}: {formatTime((contestStatus === "UPCOMING" ? timeUntilStart : remainingTime) ?? 0)}</p>
         <p className="mt-3">Your answers are preserved while the camera is unavailable.</p>
         {permissionBlocked && <div className="mt-4 rounded bg-slate-700 p-4 text-left text-sm"><p>1. Click the camera or site information icon beside the address.</p><p>2. Set Camera to Allow, or reset the blocked permission.</p><p>3. Return here and press Retry Camera Permission.</p></div>}
@@ -1660,6 +1668,7 @@ function QuizContent({participantId}: {participantId: number}) {
           <p className="mt-3 text-sm text-green-400">Secure Quiz Session Active</p>
           <video ref={cameraPreview} autoPlay muted playsInline className="mx-auto mt-4 w-48 rounded bg-black" />
           <p className="text-sm text-green-400">Camera active</p>
+          {!AI_DETECTION_ENABLED && <p className="mt-1 text-sm text-amber-300">AI detection not enabled — camera health checks only</p>}
           <ul className="mt-5 space-y-2 rounded-lg bg-slate-700 p-4 text-left text-sm">
             <li>Fullscreen mode is required.</li>
             <li>Only one quiz session is allowed.</li>
@@ -1741,7 +1750,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
 
         {contestStatus === "ONGOING" && aiPaused && <div role="alert" className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900 text-white p-8 text-center">Quiz paused. Waiting for AI verification. Keep your face visible. The timer continues.</div>}
-        {contestAvailable && cameraReady && <LiveAI enabled={contestStatus === "ONGOING" && isFullscreen && !!sessionToken && !warning && !closing && !accountChanged && !terminated && score === null} stream={cameraStream.current} onViolation={reportAI} onBlocked={updateAIBlocked} />}
+        {contestAvailable && cameraReady && (AI_DETECTION_ENABLED ? <LiveAI enabled={contestStatus === "ONGOING" && isFullscreen && !!sessionToken && !warning && !closing && !accountChanged && !terminated && score === null} stream={cameraStream.current} onViolation={reportAI} onBlocked={updateAIBlocked} /> : <CameraIndicator stream={cameraStream.current}/>)}
         {/* Official contest timer */}
 
         <section className="pc-exam-timer mb-6 rounded-xl bg-white p-6 text-center shadow">

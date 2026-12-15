@@ -60,6 +60,6 @@ export default function LiveAI({stream, enabled, onViolation, onBlocked}:{stream
     <p className="mt-2 font-semibold">{enabled?status:"AI paused"}</p>
     {enabled && result && <p>Persons: {result.person_count} | Phones: {result.phone_count} | Books: {result.book_count}</p>}
     {enabled && alerts.map(a=><p key={a} className="text-amber-700 font-semibold">Review: {a.replaceAll("_"," ")}</p>)}
-    <p className="text-slate-500">Local analysis • No recording</p>
+    <p className="text-slate-500">Review-only AI • Frames sent to configured service</p>
   </section>;
 }

@@ -16,6 +16,7 @@ import {
 import type { Contest, ContestData, ContestStatus } from "@/app/types/contests";
 
 import { defaultExamPolicy } from "@/app/types/exam-policy";
+import { AI_DETECTION_ENABLED } from "@/app/types/ai-camera-mode";
 
 const emptyForm = {
   title: "",
@@ -117,6 +118,11 @@ export default function AdminContestsPage() {
       return;
     }
 
+    if (policy.ai_enforce) {
+      setError("Automatic AI enforcement is unavailable. Turn it off before saving this contest.");
+      return;
+    }
+
     const data: ContestData = {
       exam_policy: policy,
       title: form.title,
@@ -157,6 +163,10 @@ export default function AdminContestsPage() {
     setSuccess("");
 
     try {
+      if (newStatus === "PUBLISHED" && contest.exam_policy?.ai_enforce) {
+        setError("Automatic AI enforcement is unavailable. Use a contest with AI enforcement turned off.");
+        return;
+      }
       await updateContest(contest.id, { status: newStatus });
       setSuccess("Contest status updated successfully.");
       await loadContests();
@@ -339,7 +349,10 @@ export default function AdminContestsPage() {
 
             <fieldset className="border rounded p-4 space-y-2" disabled={editingId !== null && contests.find(c=>c.id===editingId)?.status !== "DRAFT"}>
               <legend className="font-bold">Exam security and question settings</legend>
-              {([ ["clipboard_restrict","Restrict clipboard inside quiz"], ["screenshot_shortcuts","Detect screenshot shortcuts inside quiz"], ["ai_enforce","Enforce AI violations (off = classroom review)"], ["mobile","Mobile phone"], ["book","Books / notes"], ["multiple","Multiple persons"], ["absence","Student absence"], ["shuffle","Enable shuffling"], ["MCQ","Shuffle MCQ questions"], ["options","Shuffle MCQ options"], ["TRUE_FALSE","Shuffle True/False"], ["SHORT","Shuffle short questions"], ["LONG","Shuffle long questions"] ] as const).map(([key,label])=><label key={key} className="block"><input type="checkbox" checked={policy[key]} onChange={e=>setPolicy(p=>({...p,[key]:e.target.checked}))}/> {label}</label>)}
+              <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-700" role="status">{AI_DETECTION_ENABLED ? "AI detection is configured for review-only testing. Automatic AI enforcement is unavailable." : "Camera-only mode: webcam preview and camera health checks are active during the exam. AI object detection and AI violations are not enabled."}</p>
+              {([ ["clipboard_restrict","Restrict clipboard inside quiz"], ["screenshot_shortcuts","Detect screenshot shortcuts inside quiz"], ["shuffle","Enable shuffling"], ["MCQ","Shuffle MCQ questions"], ["options","Shuffle MCQ options"], ["TRUE_FALSE","Shuffle True/False"], ["SHORT","Shuffle short questions"], ["LONG","Shuffle long questions"] ] as const).map(([key,label])=><label key={key} className="block"><input type="checkbox" checked={policy[key]} onChange={e=>setPolicy(p=>({...p,[key]:e.target.checked}))}/> {label}</label>)}
+              <label className="block"><input type="checkbox" checked={policy.ai_enforce} disabled={!policy.ai_enforce} onChange={()=>setPolicy(p=>({...p,ai_enforce:false}))}/> Automatic AI enforcement (unavailable; uncheck if previously enabled)</label>
+              <div className="rounded-lg border p-3 space-y-2"><p className="font-medium">Planned AI detections</p>{([["mobile","Mobile phone"],["book","Books / notes"],["multiple","Multiple persons"],["absence","Student absence"]] as const).map(([key,label])=><label key={key} className="block text-slate-600"><input type="checkbox" checked={policy[key]} disabled/> {label} <span className="text-xs">(inactive policy setting)</span></label>)}</div>
               <label className="block"><input type="checkbox" checked={policy.submit_on_leave} onChange={e=>setPolicy(p=>({...p,submit_on_leave:e.target.checked}))}/> Automatically submit saved answers on confirmed Leave Quiz (not accidental window closure)</label>
               <label className="block">Security mode <select className="border p-2" value={policy.strict ? "strict" : policy.advanced ? "advanced" : "normal"} onChange={e=>setPolicy(p=>({...p,advanced:e.target.value!=="normal",strict:e.target.value==="strict"}))}><option value="normal">Normal</option><option value="advanced">Advanced</option><option value="strict">Strict (preview)</option></select></label>
               <p className="text-sm">Strict requires consent, one monitor and Guard verification; foreground applications outside the allowlist are reported. OS lockdown is not included.</p>
