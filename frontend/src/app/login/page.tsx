@@ -3,6 +3,7 @@
 
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
+import { AuthShell } from "@/app/components/auth-shell";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/app/hooks/use-auth";
 
@@ -32,13 +33,12 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center px-4 py-10">
-      <div className="w-full max-w-md rounded-2xl bg-white p-8 shadow-lg">
-        <h1 className="mb-2 text-center text-3xl font-bold text-slate-900">
+    <AuthShell>
+        <h1 className="pc-auth-heading">
           Welcome Back
         </h1>
-        <p className="mb-8 text-center text-slate-500">
-          Login to your programming contest account.
+        <p className="pc-auth-description">
+          Sign in to your assessment workspace.
         </p>
 
         {error && (
@@ -83,19 +83,18 @@ export default function LoginPage() {
           <button
             type="submit"
             disabled={submitting}
-            className="w-full rounded-lg bg-blue-600 py-3 font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+            className="pc-primary-button w-full"
           >
             {submitting ? "Logging in..." : "Login"}
           </button>
         </form>
 
-        <p className="mt-6 text-center text-sm text-slate-600">
+        <p className="pc-auth-switch">
           Don&apos;t have an account?{" "}
           <Link href="/register" className="font-semibold text-blue-600 hover:underline">
             Register
           </Link>
         </p>
-      </div>
-    </main>
+    </AuthShell>
   );
 }

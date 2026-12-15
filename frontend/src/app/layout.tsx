@@ -4,8 +4,8 @@ import "./globals.css";
 import { Providers } from "@/app/components/providers";
 
 export const metadata: Metadata = {
-  title: "Programming Contest Platform",
-  description: "Online Programming Contest Platform",
+  title: "ProctorContest | Assessment Platform",
+  description: "Online contests, secure assessments and results.",
 };
 
 export default function RootLayout({

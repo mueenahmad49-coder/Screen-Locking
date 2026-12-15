@@ -3,6 +3,7 @@
 
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
+import { AuthShell } from "@/app/components/auth-shell";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/app/hooks/use-auth";
 
@@ -39,13 +40,12 @@ export default function RegisterPage() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center px-4 py-10">
-      <div className="w-full max-w-md rounded-2xl bg-white p-8 shadow-lg">
-        <h1 className="mb-2 text-center text-3xl font-bold text-slate-900">
+    <AuthShell>
+        <h1 className="pc-auth-heading">
           Create Account
         </h1>
-        <p className="mb-8 text-center text-slate-500">
-          Join our programming contest platform.
+        <p className="pc-auth-description">
+          Create a participant account to join contests.
         </p>
 
         {error && (
@@ -55,7 +55,7 @@ export default function RegisterPage() {
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
+          <div className="pc-name-fields"><div>
             <label htmlFor="firstName" className="mb-2 block text-sm font-medium">
               First Name
             </label>
@@ -85,7 +85,7 @@ export default function RegisterPage() {
               className="w-full rounded-lg border border-slate-300 px-4 py-3 outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
               placeholder="Last name"
             />
-          </div>
+          </div></div>
 
           <div>
             <label htmlFor="email" className="mb-2 block text-sm font-medium">
@@ -123,19 +123,18 @@ export default function RegisterPage() {
           <button
             type="submit"
             disabled={submitting}
-            className="w-full rounded-lg bg-blue-600 py-3 font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+            className="pc-primary-button w-full"
           >
             {submitting ? "Creating account..." : "Register"}
           </button>
         </form>
 
-        <p className="mt-6 text-center text-sm text-slate-600">
+        <p className="pc-auth-switch">
           Already have an account?{" "}
           <Link href="/login" className="font-semibold text-blue-600 hover:underline">
             Login
           </Link>
         </p>
-      </div>
-    </main>
+    </AuthShell>
   );
 }

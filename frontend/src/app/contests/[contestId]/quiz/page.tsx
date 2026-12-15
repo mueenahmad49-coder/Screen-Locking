@@ -1665,7 +1665,7 @@ function QuizContent({participantId}: {participantId: number}) {
             <li>Only one quiz session is allowed.</li>
             <li>Do not leave the quiz window.</li>
             <li>Copy, paste, cut, right-click, drag and restricted shortcuts are prohibited.</li>
-            <li>Three recorded violations automatically submit and close your quiz.</li>
+            <li>{timing?.exam_policy?.max_warnings ?? 3} recorded violations automatically submit and close your quiz.</li>
             <li>Submit before the official deadline.</li>
           </ul>
           {(fullscreenError || error) && (
@@ -1689,11 +1689,11 @@ function QuizContent({participantId}: {participantId: number}) {
 
   return (
 
-    <main className={`min-h-screen bg-gray-50 p-6 pb-52 lg:pr-64 ${contestStatus === "ONGOING" && sessionToken ? "select-none" : ""}`}>
+    <main className={`pc-exam-main min-h-screen bg-gray-50 p-6 pb-52 lg:pr-64 ${contestStatus === "ONGOING" && sessionToken ? "select-none" : ""}`}>
 
       <div className="mx-auto max-w-4xl">
 
-        <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
+        <div className="pc-exam-header mb-8 flex flex-wrap items-center justify-between gap-4">
 
           <div>
 
@@ -1731,7 +1731,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
         {sessionToken && contestAvailable && (
 
-          <div className="mb-5 rounded-lg bg-green-100 p-4 text-green-700">
+          <div className="pc-exam-status mb-5 rounded-lg bg-green-100 p-4 text-green-700">
 
             Secure Quiz Session Active — {isFullscreen ? "Fullscreen Active" : "Fullscreen Inactive"} — Warnings: {violationCount} / {timing?.exam_policy?.max_warnings ?? 3}
 
@@ -1744,7 +1744,7 @@ function QuizContent({participantId}: {participantId: number}) {
         {contestAvailable && cameraReady && <LiveAI enabled={contestStatus === "ONGOING" && isFullscreen && !!sessionToken && !warning && !closing && !accountChanged && !terminated && score === null} stream={cameraStream.current} onViolation={reportAI} onBlocked={updateAIBlocked} />}
         {/* Official contest timer */}
 
-        <section className="mb-6 rounded-xl bg-white p-6 text-center shadow">
+        <section className="pc-exam-timer mb-6 rounded-xl bg-white p-6 text-center shadow">
 
           {contestStatus === "UPCOMING" && (
 
@@ -1876,7 +1876,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
               <>
 
-                <div className="mb-5 rounded-lg bg-white p-4 shadow">
+                <div className="pc-question-progress mb-5 rounded-lg bg-white p-4 shadow">
 
                   <p className="font-medium">
 
@@ -1890,7 +1890,12 @@ function QuizContent({participantId}: {participantId: number}) {
                     {" "}of{" "}{questions.length}
 
                   </p>
-
+                  <div className="pc-progress-track" role="progressbar" aria-label="Answered questions" aria-valuemin={0} aria-valuemax={questions.length} aria-valuenow={questions.filter(q => answered(q, answers[q.id])).length}>
+                    <span style={{ width: `${questions.filter(q => answered(q, answers[q.id])).length / questions.length * 100}%` }} />
+                  </div>
+                  <div className="pc-question-nav" aria-label="Question navigation">
+                    {questions.map((q, index) => <button key={q.id} type="button" aria-label={`Question ${index+1}${answered(q, answers[q.id]) ? ", answered" : ", unanswered"}`} className={answered(q, answers[q.id]) ? "pc-question-done" : ""} onClick={() => document.getElementById(`pc-question-${q.id}`)?.scrollIntoView({block:"start"})}>{index+1}</button>)}
+                  </div>
                 </div>
 
 
@@ -1900,7 +1905,8 @@ function QuizContent({participantId}: {participantId: number}) {
 
                     <section
                       key={question.id}
-                      className="rounded-xl bg-white p-6 shadow"
+                      id={`pc-question-${question.id}`}
+                      className="pc-question-card rounded-xl bg-white p-6 shadow"
                     >
 
                       <div className="mb-4 flex flex-wrap justify-between gap-2">
@@ -1912,7 +1918,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
                         </h2>
 
-                        <span className="text-sm text-gray-500">
+                        <span className="pc-question-marks text-sm text-gray-500">
 
                           {question.marks} marks
 
@@ -1930,7 +1936,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
                           <label
                             key={option.id}
-                            className="flex cursor-pointer items-center gap-3 rounded-lg border border-gray-200 p-3 hover:bg-gray-50"
+                            className="pc-answer-option flex cursor-pointer items-center gap-3 rounded-lg border border-gray-200 p-3 hover:bg-gray-50"
                           >
 
                             <input

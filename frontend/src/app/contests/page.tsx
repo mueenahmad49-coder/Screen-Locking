@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { WorkspaceShell } from "@/app/components/workspace-shell";
 
 import { useAuth } from "@/app/hooks/use-auth";
 import { getContests } from "@/app/services/contests";
@@ -157,7 +158,7 @@ function openQuizWindow(contestId: number) {
   }
 
   return (
-    <main className="min-h-screen bg-slate-100 px-6 py-10">
+    <WorkspaceShell><main className="min-h-screen bg-slate-100 px-6 py-10">
       <div className="mx-auto max-w-6xl">
         <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
           <div>
@@ -207,7 +208,7 @@ function openQuizWindow(contestId: number) {
             {contests.filter(c => !requestedExam || c.id === requestedExam).map((contest) => (
               <article
                 key={contest.id}
-                className="rounded-xl bg-white p-6 shadow-sm"
+                className="pc-contest-card rounded-xl bg-white p-6 shadow-sm"
               >
                 <div className="mb-3 flex items-start justify-between gap-3">
                   <h2 className="text-xl font-bold text-slate-900">
@@ -284,6 +285,6 @@ function openQuizWindow(contestId: number) {
           </div>
         )}
       </div>
-    </main>
+    </main></WorkspaceShell>
   );
 }
