@@ -10,6 +10,8 @@ import type {
 } from "@/app/types/quiz";
 
 export interface ContestTiming {
+    schedule_timezone?: string;
+    allow_mobile_exam?: boolean;
     exam_policy?: ExamPolicy;
     server_time: string;
     start_time: string;
@@ -75,14 +77,15 @@ export async function startQuizSession(
     contestId: number,
     participantId: number,
     resumeToken?: string,
-    strictConsent = false
+    strictConsent = false,
+    mobileMode = false
 ): Promise<QuizSessionResponse> {
 
     return apiRequest<QuizSessionResponse>(
         `/quizzes/contests/${contestId}/session/start/`,
         {
             method: "POST",
-            body: JSON.stringify({participant_id: participantId, resume_token: resumeToken, strict_consent: strictConsent}),
+            body: JSON.stringify({participant_id: participantId, resume_token: resumeToken, strict_consent: strictConsent, mobile_mode: mobileMode}),
         }
     );
 }
@@ -151,7 +154,7 @@ export async function getContestTiming(
 ): Promise<ContestTiming> {
 
     return apiRequest<ContestTiming>(
-        `/quizzes/contests/${contestId}/timing/`
+        `/quizzes/contests/${contestId}/timing/`, {cache:"no-store"}
     );
 }
 

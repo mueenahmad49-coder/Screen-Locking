@@ -3,6 +3,9 @@ import type { ExamPolicy } from "./exam-policy";
 export type ContestStatus = "DRAFT" | "PUBLISHED" | "CANCELLED";
 
 export interface Contest {
+  schedule_locked?: boolean;
+  schedule_timezone?: string;
+  allow_mobile_exam?: boolean;
   id: number;
   exam_policy?: ExamPolicy;
   title: string;
@@ -16,6 +19,8 @@ export interface Contest {
 }
 
 export interface ContestData {
+  schedule_timezone?: string;
+  allow_mobile_exam?: boolean;
   exam_policy?: ExamPolicy;
   title: string;
   description: string;

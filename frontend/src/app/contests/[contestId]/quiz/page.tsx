@@ -11,6 +11,8 @@ import {
 import Link from "next/link";
 import {apiRequest} from "@/app/services/api";
 import LiveAI from "@/app/components/live-ai";
+import { isMobileDevice, supportsMobileExam } from "@/app/services/mobile-exam";
+import { ScheduleDate } from "@/app/components/schedule-date";
 import CameraIndicator from "@/app/components/camera-indicator";
 import { AI_DETECTION_ENABLED } from "@/app/types/ai-camera-mode";
 import { useParams } from "next/navigation";
@@ -88,7 +90,8 @@ function formatTime(milliseconds: number): string {
 }
 
 
-function QuizContent({participantId}: {participantId: number}) {
+function QuizContent({participantId,mobileMode}: {participantId: number;mobileMode:boolean}) {
+  const detectionEnabled=AI_DETECTION_ENABLED && !mobileMode;
 
   const params = useParams<{ contestId: string }>();
 
@@ -148,7 +151,7 @@ function QuizContent({participantId}: {participantId: number}) {
   const [recoveryNow, setRecoveryNow] = useState(0);
   useEffect(() => {
     if (recoveryStarted === null) return;
-    const timer = window.setInterval(() => setRecoveryNow(Date.now()), 1000);
+    const timer = window.setInterval(() => setRecoveryNow(performance.now()), 1000);
     return () => window.clearInterval(timer);
   }, [recoveryStarted]);
 
@@ -161,6 +164,10 @@ function QuizContent({participantId}: {participantId: number}) {
   const [closing, setClosing] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [hasEnteredFullscreen, setHasEnteredFullscreen] = useState(false);
+  const [mobileStarted,setMobileStarted]=useState(false);
+  const examReady=mobileMode?mobileStarted:isFullscreen;
+  const hasStarted=mobileMode?mobileStarted:hasEnteredFullscreen;
+  const foregroundReady=()=>!document.hidden && (mobileMode || (document.hasFocus() && document.fullscreenElement===document.documentElement));
   const [fullscreenError, setFullscreenError] = useState("");
   const [enteringFullscreen, setEnteringFullscreen] = useState(false);
   const [violationCount, setViolationCount] = useState(0);
@@ -172,9 +179,9 @@ function QuizContent({participantId}: {participantId: number}) {
   const [retry, setRetry] = useState(0);
   const answersRef = useRef(answers);
 
-  const aiBlocked = useRef(AI_DETECTION_ENABLED);
-  const [aiPaused, setAiPaused] = useState(AI_DETECTION_ENABLED);
-  const updateAIBlocked = (blocked: boolean) => { const waiting = AI_DETECTION_ENABLED && blocked; aiBlocked.current = waiting; setAiPaused(waiting); };
+  const aiBlocked = useRef(detectionEnabled);
+  const [aiPaused, setAiPaused] = useState(detectionEnabled);
+  const updateAIBlocked = (blocked: boolean) => { const waiting = detectionEnabled && blocked; aiBlocked.current = waiting; setAiPaused(waiting); };
   const confirmingClose = useRef(false);
   const recoveryKey = `quiz-recovery:${participantId}:${contestId}`;
   const [sessionRetry, setSessionRetry] = useState(0);
@@ -186,6 +193,7 @@ function QuizContent({participantId}: {participantId: number}) {
   const [strictConsent, setStrictConsent] = useState(false);
   const [focusMessage, setFocusMessage] = useState("");
   const focusExisting = () => {
+    if(mobileMode){setFocusMessage("Return to the original exam tab or close it to allow recovery.");return;}
     setFocusMessage("Looking for the original quiz window...");
     window.postMessage({source:"contest-guard",command:"focusExisting",ownerKey:recoveryKey},location.origin);
   };
@@ -218,6 +226,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
   const enterFullscreen = async () => {
     setFullscreenError("");
+    if(mobileMode){if(document.hidden)return;setMobileStarted(true);return;}
     setEnteringFullscreen(true);
     try {
       if (!document.fullscreenEnabled || !document.documentElement.requestFullscreen) {
@@ -301,7 +310,7 @@ function QuizContent({participantId}: {participantId: number}) {
     const generation = cameraGeneration.current;
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error("Camera requires localhost or HTTPS.");
-      const stream = await navigator.mediaDevices.getUserMedia({video: {width: {ideal: 640}, height: {ideal: 480}, frameRate: {ideal: 15, max: 20}}, audio: false});
+      const stream = await navigator.mediaDevices.getUserMedia({video: {facingMode:{ideal:"user"},width: {ideal: 640}, height: {ideal: 480}, frameRate: {ideal: 15, max: 20}}, audio: false});
       if (generation !== cameraGeneration.current || !identityValid() || closingRef.current) {
         stream.getTracks().forEach(t => t.stop()); return;
       }
@@ -464,8 +473,12 @@ function QuizContent({participantId}: {participantId: number}) {
         void syncTiming();
       }, 30000);
 
+    const resync=()=>{if(!document.hidden)void syncTiming();};
+    document.addEventListener("visibilitychange",resync);
+    window.addEventListener("pageshow",resync);
     return () => {
-
+      document.removeEventListener("visibilitychange",resync);
+      window.removeEventListener("pageshow",resync);
       window.clearTimeout(initialSync);
 
       window.clearInterval(
@@ -574,7 +587,8 @@ function QuizContent({participantId}: {participantId: number}) {
 
   // Automatic AI enforcement is not offered in this release. Do not silently downgrade an exam that requires it.
   const requiresUnavailableAI = !!timing?.exam_policy?.ai_enforce;
-  const canPrepare = !!timing && isParticipant && contestAvailable && !requiresUnavailableAI && !accountChanged && !terminated && score === null && !closing;
+  const mobileDenied=!!timing && mobileMode && !supportsMobileExam(timing);
+  const canPrepare = !!timing && isParticipant && contestAvailable && !requiresUnavailableAI && !mobileDenied && !accountChanged && !terminated && score === null && !closing;
   useEffect(() => {
     setGuardReady(false);
     if (!canPrepare) return;
@@ -649,22 +663,22 @@ function QuizContent({participantId}: {participantId: number}) {
   }, [sessionToken, timing?.exam_policy?.advanced, contestStatus]);
   // Monitor one incident until the participant explicitly resumes.
   useEffect(() => {
-    if (!isParticipant || !sessionToken || !hasEnteredFullscreen ||
+    if (!isParticipant || !sessionToken || !hasStarted ||
         contestStatus !== "ONGOING" || score !== null || sessionError) return;
 
     const report = (reason: string) => {
-      if (!identityValid() || !cameraHealthy.current || cameraPrompt.current || warningPending.current || closingRef.current || confirmingClose.current ||
+      if (!identityValid() || (!cameraHealthy.current && !(mobileMode && reason==="Quiz tab became hidden.")) || cameraPrompt.current || warningPending.current || closingRef.current || confirmingClose.current ||
           submissionCompleted.current || submissionInProgress.current) return;
       warningPending.current = true;
       setIncident({id: crypto.randomUUID(), reason, answers: answerPayload(answersRef.current)});
       setWarning(reason);
     };
-    const onBlur = () => report("Quiz window lost focus.");
+    const onBlur = () => {if(!mobileMode)report("Quiz window lost focus.");};
     const onVisibility = () => {
       if (document.hidden) report("Quiz tab became hidden.");
     };
     const onFullscreen = () => {
-      if (document.fullscreenElement !== document.documentElement)
+      if (!mobileMode && document.fullscreenElement !== document.documentElement)
         report("Fullscreen mode was exited.");
     };
     const onKey = (event: KeyboardEvent) => {
@@ -718,10 +732,12 @@ function QuizContent({participantId}: {participantId: number}) {
     const onBlockedAction = (event: Event) => {
       if (timing?.exam_policy?.clipboard_restrict === false && ["copy", "paste", "cut"].includes(event.type)) return;
       if (event.cancelable) event.preventDefault();
+      if(mobileMode && ["contextmenu","dragstart","drop"].includes(event.type))return;
       report(blockedEvents[event.type]);
     };
     // Prevent selection silently: ordinary clicks must not count as violations.
     const onSelect = (event: Event) => {
+      if (mobileMode && event.target instanceof HTMLElement && event.target.closest("textarea,input")) return;
       if (event.cancelable) event.preventDefault();
     };
     const onDragOver = (event: Event) => {
@@ -739,7 +755,7 @@ function QuizContent({participantId}: {participantId: number}) {
     window.addEventListener("keydown", onKey, true);
     const onKeyUp = (event: KeyboardEvent) => { if (event.key.toLowerCase() === "printscreen") onKey(event); };
     window.addEventListener("keyup", onKeyUp, true);
-    if (document.hidden || !document.hasFocus()) onBlur();
+    if(document.hidden)onVisibility();else if(!document.hasFocus())onBlur();
     return () => {
       for (const type of Object.keys(blockedEvents)) {
         document.removeEventListener(type, onBlockedAction, true);
@@ -752,7 +768,7 @@ function QuizContent({participantId}: {participantId: number}) {
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("keyup", onKeyUp, true);
     };
-  }, [isParticipant, sessionToken, hasEnteredFullscreen, contestStatus, score, sessionError, timing?.exam_policy?.clipboard_restrict, timing?.exam_policy?.screenshot_shortcuts]);
+  }, [isParticipant, sessionToken, hasStarted, mobileMode, contestStatus, score, sessionError, timing?.exam_policy?.clipboard_restrict, timing?.exam_policy?.screenshot_shortcuts]);
 
   useEffect(() => {
     if (!incident || !sessionToken || !isParticipant || !identityValid()) return;
@@ -766,7 +782,7 @@ function QuizContent({participantId}: {participantId: number}) {
         if (incident.reason.startsWith("Restricted application running: ")) window.postMessage({source:"contest-guard",command:"ackApp",app:incident.reason.slice("Restricted application running: ".length)},window.location.origin);
         if (response.terminated) {
           submissionCompleted.current = true;
-          await releaseGuardAfterSubmission();
+          if(!mobileMode) await releaseGuardAfterSubmission();
           try { localStorage.removeItem(recoveryKey); } catch {}
           setTerminated(true);
           setSessionToken(null);
@@ -783,22 +799,21 @@ function QuizContent({participantId}: {participantId: number}) {
 
   useEffect(() => {
     if (!terminated) return;
-    const timer = window.setTimeout(() => { window.close(); if (!window.closed) window.location.replace("/contests"); }, 3000);
+    const timer = window.setTimeout(() => { if(!mobileMode)window.close(); if (!window.closed) window.location.replace("/contests"); }, 3000);
     return () => window.clearTimeout(timer);
-  }, [terminated]);
+  }, [terminated,mobileMode]);
 
   const resumeQuiz = async () => {
     if (incident || terminated || !cameraLive()) return;
     setFullscreenError("");
-    if (document.hidden || !document.hasFocus()) {
+    if (document.hidden || (!mobileMode && !document.hasFocus())) {
       setFullscreenError("Return focus to the quiz window first.");
       return;
     }
-    if (document.fullscreenElement !== document.documentElement) {
+    if (!mobileMode && document.fullscreenElement !== document.documentElement) {
       await enterFullscreen();
     }
-    if (document.fullscreenElement === document.documentElement &&
-        document.hasFocus() && !document.hidden) {
+    if (foregroundReady()) {
       updateAIBlocked(true);
       warningPending.current = false;
       setWarning("");
@@ -809,7 +824,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
   useEffect(() => {
 
-    if (!timing || requiresUnavailableAI || !isParticipant || !contestAvailable || !identityValid() || !windowLease || !guardReady) {
+    if (!timing || requiresUnavailableAI || mobileDenied || !isParticipant || !contestAvailable || !identityValid() || !windowLease || !guardReady) {
       return;
     }
 
@@ -823,9 +838,9 @@ function QuizContent({participantId}: {participantId: number}) {
           try { savedToken = JSON.parse(localStorage.getItem(recoveryKey) || "null")?.token; } catch {}
           if (savedToken) {
             // Resume only with the original token, verified by the backend.
-            return startQuizSession(contestId, participantId, savedToken, strictConsent);
+            return startQuizSession(contestId, participantId, savedToken, strictConsent, mobileMode);
           }
-          return startQuizSession(contestId, participantId, undefined, strictConsent);
+          return startQuizSession(contestId, participantId, undefined, strictConsent, mobileMode);
         })();
 
     }
@@ -860,7 +875,7 @@ function QuizContent({participantId}: {participantId: number}) {
         }
 
         if (err instanceof Error && err.message === "Another quiz window is already active.") {
-          const now = Date.now();
+          const now = performance.now();
           setRecoveryStarted(previous => previous ?? now);
           setRecoveryNow(now);
         } else { setRecoveryStarted(null); }
@@ -884,7 +899,7 @@ function QuizContent({participantId}: {participantId: number}) {
     contestId,
     isParticipant,
     contestAvailable,
-    participantId, windowLease, guardReady, sessionRetry, recoveryRetry, recoveryKey, timing?.exam_policy?.advanced, strictConsent, requiresUnavailableAI,
+    participantId, windowLease, guardReady, sessionRetry, recoveryRetry, recoveryKey, timing?.exam_policy?.advanced, strictConsent, requiresUnavailableAI, mobileDenied, mobileMode,
   ]);
 
 
@@ -1047,7 +1062,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
   const loadQuestions = useCallback(async () => {
 
-    if (!cameraLive() || !sessionToken || !isFullscreen || warningPending.current || document.hidden || !document.hasFocus() || document.fullscreenElement !== document.documentElement) {
+    if (!cameraLive() || !sessionToken || !examReady || warningPending.current || !foregroundReady()) {
       return;
     }
 
@@ -1076,7 +1091,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
     }
 
-  }, [contestId, sessionToken, isFullscreen, cameraReady]);
+  }, [contestId, sessionToken, examReady, cameraReady, mobileMode]);
 
 
   useEffect(() => {
@@ -1085,7 +1100,7 @@ function QuizContent({participantId}: {participantId: number}) {
       contestStatus !== "ONGOING" ||
       !sessionToken ||
       !isParticipant ||
-      !isFullscreen ||
+      !examReady ||
       !cameraReady ||
       warning ||
       questionsRequested.current
@@ -1095,7 +1110,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
     const requestTimer = window.setTimeout(() => {
 
-      if (!cameraLive() || document.fullscreenElement !== document.documentElement || warningPending.current || document.hidden || !document.hasFocus()) return;
+      if (!cameraLive() || !foregroundReady() || warningPending.current) return;
       questionsRequested.current = true;
 
       void loadQuestions();
@@ -1112,7 +1127,7 @@ function QuizContent({participantId}: {participantId: number}) {
     contestStatus,
     sessionToken,
     isParticipant,
-    isFullscreen,
+    examReady,
     warning,
     cameraReady,
     loadQuestions,
@@ -1129,10 +1144,9 @@ function QuizContent({participantId}: {participantId: number}) {
     if (
       contestStatus !== "ONGOING" ||
       !sessionToken ||
-      !isFullscreen ||
+      !examReady ||
       !cameraLive() || aiBlocked.current ||
-      warningPending.current || document.hidden || !document.hasFocus() ||
-      document.fullscreenElement !== document.documentElement ||
+      warningPending.current || !foregroundReady() ||
       submitting ||
       closing
     ) {
@@ -1178,13 +1192,13 @@ function QuizContent({participantId}: {participantId: number}) {
         await submitQuiz(contestId, answerPayload(answersRef.current), sessionToken, true);
         submissionCompleted.current = true;
         try { localStorage.removeItem(recoveryKey); } catch {}
-        await releaseGuardAfterSubmission();
+        if(!mobileMode) await releaseGuardAfterSubmission();
       }
 
       if (document.fullscreenElement) {
         await document.exitFullscreen().catch(() => {});
       }
-      window.close();
+      if(!mobileMode)window.close();
 
       if (!window.closed) {
 
@@ -1225,8 +1239,8 @@ function QuizContent({participantId}: {participantId: number}) {
 
     if (aiBlocked.current) { setError("Wait for AI monitoring to recover."); return; }
     if (!cameraLive()) { setError("Reconnect camera before submitting."); return; }
-    if (!isFullscreen || warningPending.current || document.hidden || !document.hasFocus() || document.fullscreenElement !== document.documentElement) {
-      setFullscreenError("Enter fullscreen before submitting.");
+    if (!examReady || warningPending.current || !foregroundReady()) {
+      setError(mobileMode?"Return to the active quiz tab before submitting.":"Enter fullscreen before submitting.");
       return;
     }
 
@@ -1280,7 +1294,7 @@ function QuizContent({participantId}: {participantId: number}) {
       submissionCompleted.current = true;
 
       try { localStorage.removeItem(recoveryKey); } catch {}
-      await releaseGuardAfterSubmission();
+      if(!mobileMode) await releaseGuardAfterSubmission();
       setGradingPending(submission.grading_status === "PENDING");
       setScore(submission.score);
 
@@ -1318,7 +1332,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
 
   if (accountChanged || (!authLoading && user?.id !== participantId)) {
-    return <main className="p-8"><h1 className="text-xl font-bold">Account changed</h1><p>This quiz window is no longer valid. No new warning is issued for the account change.</p><button onClick={() => {window.close(); if (!window.closed) window.location.replace("/login");}}>Close window</button></main>;
+    return <main className="p-8"><h1 className="text-xl font-bold">Account changed</h1><p>This quiz window is no longer valid. No new warning is issued for the account change.</p><button onClick={() => {if(!mobileMode)window.close(); if (!window.closed) window.location.replace("/login");}}>Close window</button></main>;
   }
   if (terminated) {
     return <main className="flex min-h-screen items-center justify-center bg-slate-900 p-6 text-white"><section role="alert" className="text-center"><h1 className="text-3xl font-bold text-red-400">Quiz Terminated!</h1><p className="mt-4">{warning || "Security violation limit reached."} Quiz automatically submitted. Closing window...</p></section></main>;
@@ -1516,6 +1530,8 @@ function QuizContent({participantId}: {participantId: number}) {
   }
 
 
+  if(mobileDenied && !sessionToken) return <main className="min-h-screen p-6"><section className="mx-auto max-w-lg rounded-xl bg-white p-6"><h1 className="text-xl font-bold">Mobile exam not enabled</h1><p className="mt-3">Use a supported desktop browser or ask your instructor to enable Normal mobile browser mode before publishing the contest.</p><Link href="/contests" className="mt-4 inline-block rounded bg-blue-600 p-3 text-white">Back to Contests</Link></section></main>;
+
   if (leaseConflict && !windowLease && contestAvailable) {
     return <main className="flex min-h-screen items-center justify-center p-8"><section className="text-center"><h1 className="text-xl font-bold">Quiz already open</h1><p>Click Open running quiz to focus the original secure exam. If it closes, this window will retry automatically.</p><button className="mt-4 rounded bg-blue-600 p-3 text-white" onClick={focusExisting}>Open running quiz</button><p role="status" className="mt-3">{focusMessage}</p></section></main>;
   }
@@ -1609,8 +1625,8 @@ function QuizContent({participantId}: {participantId: number}) {
   if (contestAvailable && !cameraReady) {
     return <main className="flex min-h-screen items-center justify-center bg-slate-900 p-6 text-white">
       <section className="w-full max-w-lg rounded-xl bg-slate-800 p-8 text-center">
-        <h1 className="text-2xl font-bold">{hasEnteredFullscreen ? "Quiz Paused — Camera Unavailable" : "Camera Required"}</h1>
-        <p className="mt-4">Enable your webcam to continue. {AI_DETECTION_ENABLED ? "Video frames are sent to the configured AI service for review-only detection. No audio is collected by this page." : "Camera health is checked locally. AI object detection is not enabled; this page does not upload or record video or audio."}</p>
+        <h1 className="text-2xl font-bold">{hasStarted ? "Quiz Paused — Camera Unavailable" : "Camera Required"}</h1>
+        <p className="mt-4">Enable your webcam to continue. {detectionEnabled ? "Video frames are sent to the configured AI service for review-only detection. No audio is collected by this page." : "Camera health is checked locally. AI object detection is not enabled; this page does not upload or record video or audio."}</p>
         <p className="mt-3">{contestStatus === "UPCOMING" ? "Starts in" : "Time remaining"}: {formatTime((contestStatus === "UPCOMING" ? timeUntilStart : remainingTime) ?? 0)}</p>
         <p className="mt-3">Your answers are preserved while the camera is unavailable.</p>
         {permissionBlocked && <div className="mt-4 rounded bg-slate-700 p-4 text-left text-sm"><p>1. Click the camera or site information icon beside the address.</p><p>2. Set Camera to Allow, or reset the blocked permission.</p><p>3. Return here and press Retry Camera Permission.</p></div>}
@@ -1647,15 +1663,15 @@ function QuizContent({participantId}: {participantId: number}) {
   }
 
   // Require fullscreen before displaying questions; keep session and timer alive.
-  if (contestAvailable && !isFullscreen) {
+  if (contestAvailable && !examReady) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-slate-900 p-6 text-white">
         <section className="w-full max-w-lg rounded-xl bg-slate-800 p-8 text-center shadow">
           <h1 className="text-2xl font-bold">
-            {hasEnteredFullscreen ? "Fullscreen Required" : "Secure Quiz Environment"}
+            {mobileMode?"Mobile browser exam":hasEnteredFullscreen ? "Fullscreen Required" : "Secure Quiz Environment"}
           </h1>
           <p className="mt-4 text-slate-300">
-            {hasEnteredFullscreen
+            {mobileMode ? "Keep this browser tab visible and your camera active. The official server timer continues." : hasEnteredFullscreen
               ? "Return to fullscreen to continue. Your selected answers are preserved."
               : "You must enter fullscreen mode to attempt this quiz."}
           </p>
@@ -1668,9 +1684,9 @@ function QuizContent({participantId}: {participantId: number}) {
           <p className="mt-3 text-sm text-green-400">Secure Quiz Session Active</p>
           <video ref={cameraPreview} autoPlay muted playsInline className="mx-auto mt-4 w-48 rounded bg-black" />
           <p className="text-sm text-green-400">Camera active</p>
-          {!AI_DETECTION_ENABLED && <p className="mt-1 text-sm text-amber-300">AI detection not enabled — camera health checks only</p>}
+          {!detectionEnabled && <p className="mt-1 text-sm text-amber-300">AI detection not enabled — camera health checks only</p>}
           <ul className="mt-5 space-y-2 rounded-lg bg-slate-700 p-4 text-left text-sm">
-            <li>Fullscreen mode is required.</li>
+            <li>{mobileMode?"Mobile browser mode: tab visibility and browser checks only. OS apps, screenshots and other devices cannot be reliably blocked.":"Fullscreen mode is required."}</li>
             <li>Only one quiz session is allowed.</li>
             <li>Do not leave the quiz window.</li>
             <li>Copy, paste, cut, right-click, drag and restricted shortcuts are prohibited.</li>
@@ -1683,7 +1699,7 @@ function QuizContent({participantId}: {participantId: number}) {
           <button type="button" onClick={() => void enterFullscreen()}
             disabled={enteringFullscreen || closing || submitting}
             className="mt-6 w-full rounded-lg bg-blue-600 px-5 py-3 font-semibold hover:bg-blue-700 disabled:opacity-50">
-            {enteringFullscreen ? "Entering fullscreen..." : hasEnteredFullscreen ? "Return to Fullscreen" : "Enter Fullscreen & Start Quiz"}
+            {mobileMode?"Start mobile exam":enteringFullscreen ? "Entering fullscreen..." : hasEnteredFullscreen ? "Return to Fullscreen" : "Enter Fullscreen & Start Quiz"}
           </button>
           <button type="button" onClick={() => void handleCloseQuiz()} disabled={closing || submitting || enteringFullscreen}
             className="mt-3 w-full rounded-lg border border-slate-500 px-5 py-3 disabled:opacity-50">
@@ -1698,7 +1714,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
   return (
 
-    <main className={`pc-exam-main min-h-screen bg-gray-50 p-6 pb-52 lg:pr-64 ${contestStatus === "ONGOING" && sessionToken ? "select-none" : ""}`}>
+    <main className={`pc-exam-main min-h-screen bg-gray-50 ${mobileMode?"p-3 pb-12 break-words":"p-6 pb-52 lg:pr-64"} ${contestStatus === "ONGOING" && sessionToken ? "select-none" : ""}`}>
 
       <div className="mx-auto max-w-4xl">
 
@@ -1742,7 +1758,7 @@ function QuizContent({participantId}: {participantId: number}) {
 
           <div className="pc-exam-status mb-5 rounded-lg bg-green-100 p-4 text-green-700">
 
-            Secure Quiz Session Active — {isFullscreen ? "Fullscreen Active" : "Fullscreen Inactive"} — Warnings: {violationCount} / {timing?.exam_policy?.max_warnings ?? 3}
+            Secure Quiz Session Active — {mobileMode?"Mobile browser mode":isFullscreen ? "Fullscreen Active" : "Fullscreen Inactive"} — Warnings: {violationCount} / {timing?.exam_policy?.max_warnings ?? 3}
 
           </div>
 
@@ -1750,7 +1766,8 @@ function QuizContent({participantId}: {participantId: number}) {
 
 
         {contestStatus === "ONGOING" && aiPaused && <div role="alert" className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900 text-white p-8 text-center">Quiz paused. Waiting for AI verification. Keep your face visible. The timer continues.</div>}
-        {contestAvailable && cameraReady && (AI_DETECTION_ENABLED ? <LiveAI enabled={contestStatus === "ONGOING" && isFullscreen && !!sessionToken && !warning && !closing && !accountChanged && !terminated && score === null} stream={cameraStream.current} onViolation={reportAI} onBlocked={updateAIBlocked} /> : <CameraIndicator stream={cameraStream.current}/>)}
+        {contestAvailable && cameraReady && (detectionEnabled ? <LiveAI enabled={contestStatus === "ONGOING" && isFullscreen && !!sessionToken && !warning && !closing && !accountChanged && !terminated && score === null} stream={cameraStream.current} onViolation={reportAI} onBlocked={updateAIBlocked} /> : <CameraIndicator stream={cameraStream.current} inline={mobileMode}/>)}
+        <p className="mb-3 text-sm">Official deadline: <ScheduleDate value={timing.end_time} zone={timing.schedule_timezone}/></p>
         {/* Official contest timer */}
 
         <section className="pc-exam-timer mb-6 rounded-xl bg-white p-6 text-center shadow">
@@ -1852,7 +1869,7 @@ function QuizContent({participantId}: {participantId: number}) {
         {/* Quiz questions */}
 
         {contestStatus === "ONGOING" &&
-          isFullscreen &&
+          examReady &&
           cameraReady &&
           sessionToken && (
 
@@ -2029,10 +2046,13 @@ function QuizContent({participantId}: {participantId: number}) {
 function ParticipantQuizPageInner() {
   const params = useParams<{ contestId: string }>();
   const {user, loading: authLoading} = useAuth();
+  const [mobileMode,setMobileMode]=useState(false);
   const [popupAllowed, setPopupAllowed] = useState<boolean | null>(null);
 
   useEffect(() => {
     if (authLoading) return;
+    const mobile=isMobileDevice();
+    const mobileRoute=mobile && new URLSearchParams(window.location.search).get("mobile")==="1";
     let allowed = false;
     try {
       allowed = Boolean(
@@ -2045,7 +2065,7 @@ function ParticipantQuizPageInner() {
     } catch {
       allowed = false;
     }
-    const timer = window.setTimeout(() => setPopupAllowed(allowed), 0);
+    const timer = window.setTimeout(() => {setMobileMode(mobileRoute);setPopupAllowed(mobile?mobileRoute:allowed);}, 0);
     return () => window.clearTimeout(timer);
   }, [params.contestId, user?.id, user?.role, authLoading]);
 
@@ -2067,7 +2087,7 @@ function ParticipantQuizPageInner() {
 
   return (
     <Suspense fallback={<main className="p-8">Loading quiz...</main>}>
-      <QuizContent key={`${params.contestId}-${user.id}`} participantId={user.id} />
+      <QuizContent key={`${params.contestId}-${user.id}`} participantId={user.id} mobileMode={mobileMode} />
     </Suspense>
   );
 }

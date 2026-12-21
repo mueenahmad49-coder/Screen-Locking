@@ -2,9 +2,11 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/app/hooks/use-auth";
+import { ScheduleDate } from "@/app/components/schedule-date";
+import { useServerNow } from "@/app/hooks/use-server-now";
 import { apiRequest } from "@/app/services/api";
 
-type Registration = {id:number; contest_id:number; title:string; registered_at:string; start_time:string; end_time:string; status:string};
+type Registration = {schedule_timezone?:string;id:number; contest_id:number; title:string; registered_at:string; start_time:string; end_time:string; status:string};
 type Submission = {id:number; contest_id:number; title:string; score:number; submitted_at:string; submission_type:string; grading_status?:string; total_marks:number; total_questions:number; attempted:number; percentage:number|null; categories:{question_type:string; total:number; obtained:number|null}[]};
 type Violation = {id:number; contest_id:number; title:string; reason:string; time:string};
 type Data = {registrations:Registration[]; submissions:Submission[]; violations:Violation[]};
@@ -14,6 +16,7 @@ const date = (value:string) => new Date(value).toLocaleString();
 const panel = "rounded-xl bg-white p-5 shadow-sm";
 export default function ParticipantPage({mode}:{mode:Mode}) {
   const {user, loading} = useAuth();
+  const {now}=useServerNow(!loading && user?.role==="PARTICIPANT" && mode==="registrations");
   const [data,setData] = useState<Data|null>(null);
   const [error,setError] = useState("");
   const [reload,setReload] = useState(0);
@@ -53,7 +56,7 @@ export default function ParticipantPage({mode}:{mode:Mode}) {
     </div>
     {error && <p role="alert" className="text-red-700">{error}</p>}
     {!data && !error && <p>Loading records...</p>}
-    {data && mode==="registrations" && <>{data.registrations.length===0 && <p>No registered contests yet.</p>}{data.registrations.map(r=><section key={r.id} className={panel}><h2 className="text-xl font-bold">{r.title}</h2><p>Status: {r.status!=="PUBLISHED"?r.status:Date.now()<Date.parse(r.start_time)?"Upcoming":Date.now()>=Date.parse(r.end_time)?"Ended":"Ongoing"}</p><p>Registered: {date(r.registered_at)}</p><p>Starts: {date(r.start_time)}</p><p>Ends: {date(r.end_time)}</p></section>)}<Link href="/contests" className="inline-block rounded bg-blue-700 px-4 py-2 text-white">Open Available Contests</Link></>}
+    {data && mode==="registrations" && <>{data.registrations.length===0 && <p>No registered contests yet.</p>}{data.registrations.map(r=><section key={r.id} className={panel}><h2 className="text-xl font-bold">{r.title}</h2><p>Status: {r.status!=="PUBLISHED"?r.status:now===null?"Checking time":now<Date.parse(r.start_time)?"Upcoming":now>=Date.parse(r.end_time)?"Ended":"Ongoing"}</p><p>Registered: {date(r.registered_at)}</p><p>Starts: <ScheduleDate value={r.start_time} zone={r.schedule_timezone}/></p><p>Ends: <ScheduleDate value={r.end_time} zone={r.schedule_timezone}/></p></section>)}<Link href="/contests" className="inline-block rounded bg-blue-700 px-4 py-2 text-white">Open Available Contests</Link></>}
     {data && mode==="submissions" && <>{data.submissions.length===0 && <p>No quiz submissions yet.</p>}{data.submissions.map(s=><section key={s.id} className={panel}><h2 className="text-xl font-bold">{s.title}</h2><p className="text-2xl font-bold text-blue-700">{s.grading_status==="PENDING"?"Objective score":"Final score"}: {s.score}{s.grading_status!=="PENDING"?` / ${s.total_marks}`:""}</p><p className="font-semibold">{s.grading_status==="PENDING"?"Awaiting teacher publication":"Final result"}</p>{s.percentage!==null&&<p>Percentage: {s.percentage}%</p>}<p>Attempted: {s.attempted} / {s.total_questions} | Unanswered: {s.total_questions-s.attempted}</p><table className="my-3 w-full text-left"><thead><tr><th>Category</th><th>Marks</th></tr></thead><tbody>{s.categories.map(c=><tr key={c.question_type} className="border-b"><td className="py-2">{({MCQ:"MCQs",TRUE_FALSE:"True / False",SHORT:"Short Questions",LONG:"Long Questions"} as Record<string,string>)[c.question_type]}</td><td>{c.obtained===null?"Pending publication":`${c.obtained} / ${c.total}`}</td></tr>)}</tbody></table><p>Submitted: {date(s.submitted_at)}</p><p>Type: {s.submission_type}</p>{s.grading_status==="GRADED" && <Link className="block text-blue-700 underline" href={`/appeals?submission=${s.id}`}>Request Review</Link>}<button className="mt-3 text-blue-700 underline" onClick={()=>{setAnswers(null);setAnswerError("");setExpanded(expanded===s.id?null:s.id);}}>{expanded===s.id?"Hide answers":"View answer breakdown"}</button>{expanded===s.id && <div className="mt-4 space-y-3">{answerError && <p className="text-red-700">{answerError}</p>}{!answers&&!answerError&&<p>Loading answers...</p>}{answers?.length===0&&<p>No answered questions recorded.</p>}{answers?.map(a=><div key={a.question} className="rounded border p-3"><p className="font-semibold">Q{a.order}. {a.question_text}</p><p className="whitespace-pre-wrap break-words">Your answer: {a.attempted?(a.written_answer || a.selected_option_text):"Not attempted"}</p>{!a.attempted?<p>Unanswered — 0 / {a.marks}</p>:a.question_type==="SHORT"||a.question_type==="LONG" ? <p>{a.awarded_marks===null?"Awaiting teacher publication":`Marks: ${a.awarded_marks} / ${a.marks}`}</p> : <p>{a.is_correct?"Correct":"Incorrect"} — Marks: {a.awarded_marks} / {a.marks}</p>}{a.feedback && <p>Feedback: {a.feedback}</p>}</div>)}</div>}</section>)}</>}
     {data && mode==="security" && <><p className="font-semibold">Total recorded violations: {data.violations.length}</p>{data.violations.length===0&&<p>No security violations recorded.</p>}{data.violations.map(v=><section key={v.id} className={panel}><h2 className="font-bold">{v.title}</h2><p className="text-red-700">{v.reason}</p><p className="text-sm text-slate-600">{date(v.time)}</p></section>)}</>}
     </>}

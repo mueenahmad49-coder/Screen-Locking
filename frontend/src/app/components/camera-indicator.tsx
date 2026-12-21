@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 
-export default function CameraIndicator({ stream }: { stream: MediaStream | null }) {
+export default function CameraIndicator({ stream, inline=false }: { stream: MediaStream | null; inline?:boolean }) {
   const video = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     const node = video.current;
@@ -16,7 +16,7 @@ export default function CameraIndicator({ stream }: { stream: MediaStream | null
     track => track.readyState === "live" && track.enabled && !track.muted
   );
 
-  return <section aria-label="Camera status" className="fixed bottom-4 right-4 z-30 w-44 max-w-[45vw] rounded-xl border border-slate-200 bg-white p-3 shadow-lg text-xs text-slate-900 sm:w-52">
+  return <section aria-label="Camera status" className={`rounded-xl border border-slate-200 bg-white p-3 shadow-lg text-xs text-slate-900 ${inline?"mb-4 w-full max-w-52":"fixed bottom-4 right-4 z-30 w-44 max-w-[45vw] sm:w-52"}`}>
     <div className="relative aspect-[4/3] overflow-hidden rounded-lg bg-slate-900">
       <video ref={video} autoPlay muted playsInline className="absolute inset-0 h-full w-full object-contain" />
     </div>

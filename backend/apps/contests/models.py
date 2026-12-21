@@ -3,6 +3,8 @@ from django.conf import settings
 from django.db import models
 from django.utils import timezone
 from django.core.exceptions import ValidationError
+from .schedule_lock import LOCKED_FIELDS, schedule_update_errors
+from .scheduling import DEFAULT_SCHEDULE_TIMEZONE, validate_schedule_timezone, mobile_policy_errors
 
 class Contest(models.Model):
 
@@ -30,6 +32,9 @@ class Contest(models.Model):
 
     registration_deadline = models.DateTimeField()
 
+    schedule_timezone = models.CharField(max_length=100, default=DEFAULT_SCHEDULE_TIMEZONE, validators=[validate_schedule_timezone])
+    allow_mobile_exam = models.BooleanField(default=False)
+
     status = models.CharField(
         max_length=20,
         choices=Status.choices,
@@ -42,6 +47,14 @@ class Contest(models.Model):
     
     def clean(self):
      errors = {}
+     previous = None
+     if self.pk:
+        previous = type(self).objects.filter(pk=self.pk).first()
+        if previous is not None:
+            changes = {field: getattr(self, field) for field in (*LOCKED_FIELDS, "status")}
+            errors.update(schedule_update_errors(previous, changes, timezone.now()))
+
+     errors.update(mobile_policy_errors(previous, {"allow_mobile_exam": self.allow_mobile_exam, "exam_policy": self.exam_policy}))
 
      if self.start_time and self.end_time:
         if self.end_time <= self.start_time:

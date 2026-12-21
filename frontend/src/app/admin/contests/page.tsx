@@ -16,6 +16,8 @@ import {
 import type { Contest, ContestData, ContestStatus } from "@/app/types/contests";
 
 import { defaultExamPolicy } from "@/app/types/exam-policy";
+import { DEFAULT_ZONE, formatInZone, toZoneInput, wallTimeToISO, zoneOptions } from "@/app/services/schedule-time";
+import { useServerNow } from "@/app/hooks/use-server-now";
 import { AI_DETECTION_ENABLED } from "@/app/types/ai-camera-mode";
 
 const emptyForm = {
@@ -26,10 +28,12 @@ const emptyForm = {
   registration_deadline: "",
 };
 
-function toLocalDateTime(value: string) {
-  const date = new Date(value);
-  const offset = date.getTimezoneOffset() * 60000;
-  return new Date(date.getTime() - offset).toISOString().slice(0, 16);
+const scheduleFields = ["registration_deadline", "start_time", "end_time"] as const;
+const timingLockedMessage = "Exam timings are locked after the exam starts or is attempted.";
+
+function scheduleLocked(contest: Contest, now: number | null) {
+  return contest.schedule_locked === true ||
+    (contest.status !== "DRAFT" && (now === null || Date.parse(contest.start_time) <= now));
 }
 
 export default function AdminContestsPage() {
@@ -44,6 +48,12 @@ export default function AdminContestsPage() {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const {now,readNow}=useServerNow(isAuthenticated && user?.role === "ADMIN");
+  const [zone,setZone]=useState(DEFAULT_ZONE);
+  const [allowMobile,setAllowMobile]=useState(false);
+  const editedContest = contests.find(c => c.id === editingId);
+  const timingLocked = Boolean(editedContest && scheduleLocked(editedContest, now));
+
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
@@ -78,20 +88,23 @@ export default function AdminContestsPage() {
     setPolicy(defaultExamPolicy);
     setForm(emptyForm);
     setStatus("DRAFT");
+    setZone(DEFAULT_ZONE);
+    setAllowMobile(false);
     setEditingId(null);
   }
 
   function handleEdit(contest: Contest) {
     setPolicy({...defaultExamPolicy, ...contest.exam_policy});
     setEditingId(contest.id);
+    const savedZone=contest.schedule_timezone || DEFAULT_ZONE;
+    setZone(savedZone);
+    setAllowMobile(contest.allow_mobile_exam === true);
     setForm({
       title: contest.title,
       description: contest.description,
-      start_time: toLocalDateTime(contest.start_time),
-      end_time: toLocalDateTime(contest.end_time),
-      registration_deadline: toLocalDateTime(
-        contest.registration_deadline
-      ),
+      start_time: toZoneInput(contest.start_time,savedZone),
+      end_time: toZoneInput(contest.end_time,savedZone),
+      registration_deadline: toZoneInput(contest.registration_deadline,savedZone),
     });
     setStatus(contest.status);
     setError("");
@@ -104,42 +117,51 @@ export default function AdminContestsPage() {
     setError("");
     setSuccess("");
 
-    const start = new Date(form.start_time).getTime();
-    const end = new Date(form.end_time).getTime();
-    const deadline = new Date(form.registration_deadline).getTime();
-
-    if (deadline > start) {
-      setError("Registration deadline must be before or at contest start time.");
+    if (editingId !== null && !editedContest) {
+      setError("Contest details are no longer available. Refresh and try again.");
       return;
     }
 
-    if (end <= start) {
-      setError("Contest end time must be after start time.");
+    const lockedNow = !!editedContest && scheduleLocked(editedContest, readNow());
+    const zoneChanged = !!editedContest && zone !== (editedContest.schedule_timezone || DEFAULT_ZONE);
+    const changedSchedule = scheduleFields.filter(field =>
+      !editedContest || zoneChanged || form[field] !== toZoneInput(editedContest[field], editedContest.schedule_timezone || DEFAULT_ZONE)
+    );
+    if (lockedNow && changedSchedule.length) {
+      setError(timingLockedMessage + " Unsaved timing changes cannot be applied. Cancel Editing and reopen the contest.");
+      return;
+    }
+    if (lockedNow && status === "DRAFT" && editedContest?.status !== "DRAFT") {
+      setError("A started exam cannot be moved back to Draft.");
       return;
     }
 
-    if (policy.ai_enforce) {
-      setError("Automatic AI enforcement is unavailable. Turn it off before saving this contest.");
-      return;
-    }
-
-    const data: ContestData = {
-      exam_policy: policy,
-      title: form.title,
-      description: form.description,
-      start_time: new Date(form.start_time).toISOString(),
-      end_time: new Date(form.end_time).toISOString(),
-      registration_deadline: new Date(
-        form.registration_deadline
-      ).toISOString(),
-      status,
-    };
+    let timings: Pick<ContestData,"start_time"|"end_time"|"registration_deadline">;
+    try {
+      const instant=(field: typeof scheduleFields[number]) => editedContest && !changedSchedule.includes(field) ? editedContest[field] : wallTimeToISO(form[field],zone);
+      timings={start_time:instant("start_time"),end_time:instant("end_time"),registration_deadline:instant("registration_deadline")};
+      if (Date.parse(timings.registration_deadline)>Date.parse(timings.start_time)) throw new Error("Registration deadline must be before or at contest start time.");
+      if (Date.parse(timings.end_time)<=Date.parse(timings.start_time)) throw new Error("Contest end time must be after start time.");
+      if (policy.ai_enforce) throw new Error("Automatic AI enforcement is unavailable. Turn it off before saving this contest.");
+      if(allowMobile && (policy.advanced || policy.strict)) throw new Error("Mobile browser mode requires Normal security. Disable mobile mode or select Normal.");
+    } catch(err) {setError(err instanceof Error?err.message:"Invalid schedule.");return;}
+    const data: ContestData = {exam_policy:policy,title:form.title,description:form.description,...timings,status,schedule_timezone:zone,allow_mobile_exam:allowMobile};
 
     setSaving(true);
 
     try {
       if (editingId !== null) {
-        await updateContest(editingId, data);
+        // Only send changed timestamps, preserving exact server values and
+        // avoiding minute precision truncation on untouched datetime inputs.
+        const { start_time, end_time, registration_deadline, ...otherFields } = data;
+        const timings = { start_time, end_time, registration_deadline };
+        const updates: Partial<ContestData> = { ...otherFields };
+        if (!zoneChanged || lockedNow) delete updates.schedule_timezone;
+        if (editedContest?.status !== "DRAFT") { delete updates.exam_policy; delete updates.allow_mobile_exam; }
+        if (!lockedNow) {
+          for (const field of changedSchedule) updates[field] = timings[field];
+        }
+        await updateContest(editingId, updates);
         setSuccess("Contest updated successfully.");
       } else {
         await createContest(data);
@@ -163,6 +185,10 @@ export default function AdminContestsPage() {
     setSuccess("");
 
     try {
+      if (newStatus === "DRAFT" && contest.status !== "DRAFT" && scheduleLocked(contest, readNow())) {
+        setError("A started exam cannot be moved back to Draft.");
+        return;
+      }
       if (newStatus === "PUBLISHED" && contest.exam_policy?.ai_enforce) {
         setError("Automatic AI enforcement is unavailable. Use a contest with AI enforcement turned off.");
         return;
@@ -280,6 +306,20 @@ export default function AdminContestsPage() {
               />
             </div>
 
+            <div className="space-y-2">
+              <label htmlFor="schedule-zone" className="block text-sm font-medium">Contest time zone</label>
+              <select id="schedule-zone" className="w-full rounded-lg border p-3" value={zone} disabled={timingLocked} onChange={e=>setZone(e.target.value)}>
+                {[...new Set([zone,...zoneOptions()])].map(z=><option value={z} key={z}>{z}</option>)}
+              </select>
+              <p className="text-sm text-slate-600">Dates you enter use this time zone, not your laptop or phone. Changing the zone keeps the entered clock times and changes the actual schedule.</p>
+              <p className="text-sm text-slate-600">Official server time: {now===null?"Synchronizing…":formatInZone(new Date(now).toISOString(),zone)}</p>
+            </div>
+            {timingLocked && (
+              <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm font-medium text-amber-800">
+                {timingLockedMessage} Registration deadline, start time, end time and time zone are read-only. If server time is not available, wait for synchronization.
+              </p>
+            )}
+
             <div className="grid gap-5 md:grid-cols-2">
               <div>
                 <label className="mb-2 block text-sm font-medium">
@@ -287,6 +327,7 @@ export default function AdminContestsPage() {
                 </label>
                 <input
                   type="datetime-local"
+                  disabled={timingLocked}
                   required
                   value={form.registration_deadline}
                   onChange={(e) =>
@@ -305,6 +346,7 @@ export default function AdminContestsPage() {
                 </label>
                 <input
                   type="datetime-local"
+                  disabled={timingLocked}
                   required
                   value={form.start_time}
                   onChange={(e) =>
@@ -320,6 +362,7 @@ export default function AdminContestsPage() {
                 </label>
                 <input
                   type="datetime-local"
+                  disabled={timingLocked}
                   required
                   value={form.end_time}
                   onChange={(e) =>
@@ -340,7 +383,7 @@ export default function AdminContestsPage() {
                   }
                   className="w-full rounded-lg border border-slate-300 px-4 py-3"
                 >
-                  <option value="DRAFT">Draft</option>
+                  <option value="DRAFT" disabled={timingLocked && editedContest?.status !== "DRAFT"}>Draft</option>
                   <option value="PUBLISHED">Published</option>
                   <option value="CANCELLED">Cancelled</option>
                 </select>
@@ -349,6 +392,7 @@ export default function AdminContestsPage() {
 
             <fieldset className="border rounded p-4 space-y-2" disabled={editingId !== null && contests.find(c=>c.id===editingId)?.status !== "DRAFT"}>
               <legend className="font-bold">Exam security and question settings</legend>
+              <label className="block rounded-lg border p-3"><input type="checkbox" checked={allowMobile} onChange={e=>setAllowMobile(e.target.checked)}/> Allow mobile browser exam (Normal security only)<span className="block text-sm text-slate-600">Students can take the quiz on Android/iPhone using camera and browser checks. No native Guard or OS-level lockdown. Select before publication.</span></label>
               <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-700" role="status">{AI_DETECTION_ENABLED ? "AI detection is configured for review-only testing. Automatic AI enforcement is unavailable." : "Camera-only mode: webcam preview and camera health checks are active during the exam. AI object detection and AI violations are not enabled."}</p>
               {([ ["clipboard_restrict","Restrict clipboard inside quiz"], ["screenshot_shortcuts","Detect screenshot shortcuts inside quiz"], ["shuffle","Enable shuffling"], ["MCQ","Shuffle MCQ questions"], ["options","Shuffle MCQ options"], ["TRUE_FALSE","Shuffle True/False"], ["SHORT","Shuffle short questions"], ["LONG","Shuffle long questions"] ] as const).map(([key,label])=><label key={key} className="block"><input type="checkbox" checked={policy[key]} onChange={e=>setPolicy(p=>({...p,[key]:e.target.checked}))}/> {label}</label>)}
               <label className="block"><input type="checkbox" checked={policy.ai_enforce} disabled={!policy.ai_enforce} onChange={()=>setPolicy(p=>({...p,ai_enforce:false}))}/> Automatic AI enforcement (unavailable; uncheck if previously enabled)</label>
@@ -410,10 +454,14 @@ export default function AdminContestsPage() {
                         {contest.description}
                       </p>
                       <p className="mt-2 text-xs text-slate-500">
-                        Starts: {new Date(contest.start_time).toLocaleString()}
+                        Starts: {formatInZone(contest.start_time,contest.schedule_timezone || DEFAULT_ZONE)}
                       </p>
+                      {scheduleLocked(contest, now) && (
+                        <p className="mt-2 text-xs font-semibold text-amber-700">Schedule locked</p>
+                      )}
                     </div>
 
+                    {contest.allow_mobile_exam && <span className="text-sm">Mobile enabled</span>}
                     <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold">
                       {contest.status}
                     </span>
@@ -438,7 +486,7 @@ export default function AdminContestsPage() {
                       className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
                       aria-label={`Change status for ${contest.title}`}
                     >
-                      <option value="DRAFT">Draft</option>
+                      <option value="DRAFT" disabled={contest.status !== "DRAFT" && scheduleLocked(contest, now)}>Draft</option>
                       <option value="PUBLISHED">Published</option>
                       <option value="CANCELLED">Cancelled</option>
                     </select>

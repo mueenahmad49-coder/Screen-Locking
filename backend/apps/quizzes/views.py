@@ -63,7 +63,9 @@ class ContestTimingView(APIView):
             "end_time": contest.end_time,
             "status": timing_status,
             "exam_policy": contest.exam_policy,
-        })
+            "schedule_timezone": contest.schedule_timezone,
+            "allow_mobile_exam": contest.allow_mobile_exam,
+        }, headers={"Cache-Control": "no-store"})
 
 
 def editable_contest(pk):

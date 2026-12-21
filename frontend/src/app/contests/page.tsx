@@ -4,6 +4,9 @@
 import { useCallback, useEffect, useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { ScheduleDate } from "@/app/components/schedule-date";
+import { useServerNow } from "@/app/hooks/use-server-now";
+import { isMobileDevice, supportsMobileExam } from "@/app/services/mobile-exam";
 import { WorkspaceShell } from "@/app/components/workspace-shell";
 
 import { useAuth } from "@/app/hooks/use-auth";
@@ -19,6 +22,7 @@ export default function ContestsPage() {
   const router = useRouter();
   const { user, loading: authLoading, isAuthenticated } = useAuth();
 
+  const {now}=useServerNow(isAuthenticated);
   const [contests, setContests] = useState<Contest[]>([]);
   const [registrations, setRegistrations] = useState<Registration[]>([]);
   const [loading, setLoading] = useState(true);
@@ -95,6 +99,11 @@ function openQuizWindow(contestId: number) {
   setSuccess("");
 
   if (!user || user.role !== "PARTICIPANT") return;
+  if (isMobileDevice()) {
+    const contest=contests.find(c=>c.id===contestId);
+    if(!contest || !supportsMobileExam(contest)){setError("This contest requires a supported desktop browser. Mobile exam mode is not enabled.");return;}
+    router.push(`/contests/${contestId}/quiz?mobile=1`);return;
+  }
   const popupName = `secureQuiz_${user.id}_${contestId}`;
   const existingWindow = quizWindows.current[popupName];
 
@@ -145,9 +154,6 @@ function openQuizWindow(contestId: number) {
     );
   }
 
-  function formatDate(date: string) {
-    return new Date(date).toLocaleString();
-  }
 
   if (authLoading || loading || !isAuthenticated || !user) {
     return (
@@ -224,7 +230,7 @@ function openQuizWindow(contestId: number) {
                           : "bg-red-100 text-red-700"
                     }`}
                   >
-                    {contest.status}
+                    {contest.status === "PUBLISHED" ? now===null?"Checking time":now<Date.parse(contest.start_time)?"Upcoming":now>=Date.parse(contest.end_time)?"Ended":"Ongoing" : contest.status}
                   </span>
                 </div>
 
@@ -235,22 +241,23 @@ function openQuizWindow(contestId: number) {
                 <div className="space-y-2 border-t border-slate-100 pt-4 text-sm">
                   <p>
                     <span className="font-semibold">Starts:</span>{" "}
-                    {formatDate(contest.start_time)}
+                    <ScheduleDate value={contest.start_time} zone={contest.schedule_timezone}/>
                   </p>
 
                   <p>
                     <span className="font-semibold">Ends:</span>{" "}
-                    {formatDate(contest.end_time)}
+                    <ScheduleDate value={contest.end_time} zone={contest.schedule_timezone}/>
                   </p>
 
                   <p>
                     <span className="font-semibold">
                       Registration Deadline:
                     </span>{" "}
-                    {formatDate(contest.registration_deadline)}
+                    <ScheduleDate value={contest.registration_deadline} zone={contest.schedule_timezone}/>
                   </p>
                 </div>
 
+                <p className="mt-3 text-sm">{supportsMobileExam(contest)?"Desktop and mobile browser exam":"Desktop exam"}</p>
                 {!isAdmin && contest.status === "PUBLISHED" && (
                   <div className="mt-5">
                     {isRegistered(contest.id) ? (
@@ -270,7 +277,7 @@ function openQuizWindow(contestId: number) {
                     ) : (
                       <button
                         onClick={() => handleRegistration(contest.id)}
-                        disabled={registeringId === contest.id}
+                        disabled={registeringId === contest.id || (now!==null && now>=Date.parse(contest.registration_deadline))}
                         className="w-full rounded-lg bg-blue-600 px-4 py-3 font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         {registeringId === contest.id

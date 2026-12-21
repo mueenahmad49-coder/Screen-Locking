@@ -12,6 +12,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.exceptions import PermissionDenied
 
 from apps.contests.models import Contest
+from apps.contests.scheduling import is_mobile_request, mobile_is_allowed
 from apps.registrations.models import Registration
 from apps.registrations.permissions import IsParticipant
 
@@ -41,6 +42,9 @@ class QuizSessionStartView(APIView):
             id=contest_id,
             status=Contest.Status.PUBLISHED,
         )
+
+        if is_mobile_request(request) and not mobile_is_allowed(contest):
+            raise PermissionDenied("This exam requires a desktop browser. Mobile access is not enabled for this contest.")
 
         if contest.exam_policy.get("strict") and request.data.get("strict_consent") is not True:
             raise PermissionDenied("Strict exam consent is required.")

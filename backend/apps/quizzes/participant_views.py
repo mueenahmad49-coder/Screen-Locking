@@ -40,7 +40,7 @@ class ParticipantDashboardView(APIView):
         user = request.user
         registrations = [dict(id=r.pk, contest_id=r.contest_id, title=r.contest.title,
             registered_at=r.registered_at, start_time=r.contest.start_time,
-            end_time=r.contest.end_time, status=r.contest.status)
+            end_time=r.contest.end_time, status=r.contest.status, schedule_timezone=r.contest.schedule_timezone)
             for r in Registration.objects.filter(participant=user).select_related("contest").order_by("-registered_at")]
         submissions = [dict(id=s.pk, contest_id=s.contest_id, title=s.contest.title,
             score=s.score, grading_status=s.grading_status, submitted_at=s.submitted_at, submission_type=s.submission_type, **result_summary(s))

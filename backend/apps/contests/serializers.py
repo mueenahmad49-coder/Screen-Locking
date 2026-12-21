@@ -1,6 +1,9 @@
 
 from rest_framework import serializers
+from django.utils import timezone
+from .schedule_lock import schedule_is_locked, schedule_update_errors
 from .models import Contest
+from .scheduling import mobile_policy_errors
 from .policy import DEFAULT_POLICY
 
 
@@ -9,6 +12,10 @@ class ContestSerializer(serializers.ModelSerializer):
     is_upcoming = serializers.BooleanField(read_only=True)
     is_ongoing = serializers.BooleanField(read_only=True)
     is_finished = serializers.BooleanField(read_only=True)
+    schedule_locked = serializers.SerializerMethodField()
+
+    def get_schedule_locked(self, obj):
+        return schedule_is_locked(obj, timezone.now())
 
     class Meta:
         model = Contest
@@ -22,10 +29,13 @@ class ContestSerializer(serializers.ModelSerializer):
             "start_time",
             "end_time",
             "registration_deadline",
+            "schedule_timezone",
+            "allow_mobile_exam",
             "status",
             "is_upcoming",
             "is_ongoing",
             "is_finished",
+            "schedule_locked",
             "created_at",
             "updated_at",
         ]
@@ -55,6 +65,13 @@ class ContestSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         instance = self.instance
+        if instance is not None:
+            errors = schedule_update_errors(instance, attrs, timezone.now())
+            if errors:
+                raise serializers.ValidationError(errors)
+        mobile_errors = mobile_policy_errors(instance, attrs)
+        if mobile_errors:
+            raise serializers.ValidationError(mobile_errors)
         if instance and 'exam_policy' in attrs and attrs['exam_policy'] != instance.exam_policy:
             if instance.status != Contest.Status.DRAFT or instance.quiz_sessions.exists() or instance.quiz_submissions.exists():
                 raise serializers.ValidationError("Security settings are locked after publication or use.")
