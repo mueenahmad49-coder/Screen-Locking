@@ -256,6 +256,9 @@ class QuizSession(models.Model):
         editable=False
     )
 
+    # Null for sessions created before V2.9.1; never guess their device mode.
+    mobile_mode = models.BooleanField(null=True, default=None)
+
     is_active = models.BooleanField(default=True)
 
     started_at = models.DateTimeField(auto_now_add=True)
@@ -297,6 +300,18 @@ class QuizViolation(models.Model):
     reason = models.CharField(max_length=200)
 
     created_at = models.DateTimeField(auto_now_add=True)
+
+class QuizAIObservation(models.Model):
+    """Separately recorded AI signal; not proof of misconduct or a warning."""
+    session = models.ForeignKey(QuizSession, on_delete=models.CASCADE, related_name="ai_observations")
+    event_id = models.UUIDField(unique=True)
+    kind = models.CharField(max_length=32)
+    source = models.CharField(max_length=12)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["session", "kind", "created_at"], name="quiz_ai_session_kind_idx")]
+
 
 class QuizReviewAppeal(models.Model):
     submission = models.ForeignKey(QuizSubmission, on_delete=models.PROTECT, related_name="review_appeals")

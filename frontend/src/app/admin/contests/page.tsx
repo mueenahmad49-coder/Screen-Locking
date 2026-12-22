@@ -18,7 +18,7 @@ import type { Contest, ContestData, ContestStatus } from "@/app/types/contests";
 import { defaultExamPolicy } from "@/app/types/exam-policy";
 import { DEFAULT_ZONE, formatInZone, toZoneInput, wallTimeToISO, zoneOptions } from "@/app/services/schedule-time";
 import { useServerNow } from "@/app/hooks/use-server-now";
-import { AI_DETECTION_ENABLED } from "@/app/types/ai-camera-mode";
+import { apiRequest } from "@/app/services/api";
 
 const emptyForm = {
   title: "",
@@ -51,6 +51,13 @@ export default function AdminContestsPage() {
   const {now,readNow}=useServerNow(isAuthenticated && user?.role === "ADMIN");
   const [zone,setZone]=useState(DEFAULT_ZONE);
   const [allowMobile,setAllowMobile]=useState(false);
+  const [cloudReady,setCloudReady]=useState(false);
+  useEffect(()=>{
+    if(!isAuthenticated||user?.role!=="ADMIN")return;
+    let cancelled=false;
+    apiRequest<{cloud_configured:boolean}>("/quizzes/ai/status/").then(r=>{if(!cancelled)setCloudReady(r.cloud_configured);}).catch(()=>{if(!cancelled)setCloudReady(false);});
+    return()=>{cancelled=true;};
+  },[isAuthenticated,user?.role]);
   const editedContest = contests.find(c => c.id === editingId);
   const timingLocked = Boolean(editedContest && scheduleLocked(editedContest, now));
 
@@ -142,7 +149,12 @@ export default function AdminContestsPage() {
       timings={start_time:instant("start_time"),end_time:instant("end_time"),registration_deadline:instant("registration_deadline")};
       if (Date.parse(timings.registration_deadline)>Date.parse(timings.start_time)) throw new Error("Registration deadline must be before or at contest start time.");
       if (Date.parse(timings.end_time)<=Date.parse(timings.start_time)) throw new Error("Contest end time must be after start time.");
-      if (policy.ai_enforce) throw new Error("Automatic AI enforcement is unavailable. Turn it off before saving this contest.");
+      if(!editedContest || editedContest.status==="DRAFT"){
+        if((policy.ai_enforce || policy.ai_mobile_enforce) && !policy.ai_review)throw new Error("Enable AI observation logging first.");
+        if(policy.ai_review && ![policy.mobile,policy.book,policy.multiple,policy.absence].some(Boolean))throw new Error("Choose at least one AI detection category.");
+        if(policy.ai_review && policy.ai_source==="cloud" && !cloudReady)throw new Error("Cloud YOLO is not configured. Choose browser AI.");
+        if(policy.ai_mobile_enforce && !allowMobile)throw new Error("Enable mobile browser access before enabling mobile AI warnings.");
+      }
       if(allowMobile && (policy.advanced || policy.strict)) throw new Error("Mobile browser mode requires Normal security. Disable mobile mode or select Normal.");
     } catch(err) {setError(err instanceof Error?err.message:"Invalid schedule.");return;}
     const data: ContestData = {exam_policy:policy,title:form.title,description:form.description,...timings,status,schedule_timezone:zone,allow_mobile_exam:allowMobile};
@@ -189,8 +201,8 @@ export default function AdminContestsPage() {
         setError("A started exam cannot be moved back to Draft.");
         return;
       }
-      if (newStatus === "PUBLISHED" && contest.exam_policy?.ai_enforce) {
-        setError("Automatic AI enforcement is unavailable. Use a contest with AI enforcement turned off.");
+      if (newStatus === "PUBLISHED" && (((contest.exam_policy?.ai_enforce || contest.exam_policy?.ai_mobile_enforce) && !contest.exam_policy?.ai_review) || (contest.exam_policy?.ai_review && contest.exam_policy?.ai_source==="cloud" && !cloudReady))) {
+        setError("Check AI settings and configure the selected detector before publication.");
         return;
       }
       await updateContest(contest.id, { status: newStatus });
@@ -392,11 +404,19 @@ export default function AdminContestsPage() {
 
             <fieldset className="border rounded p-4 space-y-2" disabled={editingId !== null && contests.find(c=>c.id===editingId)?.status !== "DRAFT"}>
               <legend className="font-bold">Exam security and question settings</legend>
-              <label className="block rounded-lg border p-3"><input type="checkbox" checked={allowMobile} onChange={e=>setAllowMobile(e.target.checked)}/> Allow mobile browser exam (Normal security only)<span className="block text-sm text-slate-600">Students can take the quiz on Android/iPhone using camera and browser checks. No native Guard or OS-level lockdown. Select before publication.</span></label>
-              <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-700" role="status">{AI_DETECTION_ENABLED ? "AI detection is configured for review-only testing. Automatic AI enforcement is unavailable." : "Camera-only mode: webcam preview and camera health checks are active during the exam. AI object detection and AI violations are not enabled."}</p>
+              <label className="block rounded-lg border p-3"><input type="checkbox" checked={allowMobile} onChange={e=>{setAllowMobile(e.target.checked);if(!e.target.checked)setPolicy(p=>({...p,ai_mobile_enforce:false}));}}/> Allow mobile browser exam (Normal security only)<span className="block text-sm text-slate-600">Students can take the quiz on Android/iPhone using camera and browser checks. No native Guard or OS-level lockdown. Select before publication.</span></label>
+              <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-700" role="status">{policy.ai_review?"AI flags are possible observations, not proof of cheating. Review-only is recommended until accuracy is validated.":"Camera-only mode: camera health checks are active; no AI detection."}</p>
               {([ ["clipboard_restrict","Restrict clipboard inside quiz"], ["screenshot_shortcuts","Detect screenshot shortcuts inside quiz"], ["shuffle","Enable shuffling"], ["MCQ","Shuffle MCQ questions"], ["options","Shuffle MCQ options"], ["TRUE_FALSE","Shuffle True/False"], ["SHORT","Shuffle short questions"], ["LONG","Shuffle long questions"] ] as const).map(([key,label])=><label key={key} className="block"><input type="checkbox" checked={policy[key]} onChange={e=>setPolicy(p=>({...p,[key]:e.target.checked}))}/> {label}</label>)}
-              <label className="block"><input type="checkbox" checked={policy.ai_enforce} disabled={!policy.ai_enforce} onChange={()=>setPolicy(p=>({...p,ai_enforce:false}))}/> Automatic AI enforcement (unavailable; uncheck if previously enabled)</label>
-              <div className="rounded-lg border p-3 space-y-2"><p className="font-medium">Planned AI detections</p>{([["mobile","Mobile phone"],["book","Books / notes"],["multiple","Multiple persons"],["absence","Student absence"]] as const).map(([key,label])=><label key={key} className="block text-slate-600"><input type="checkbox" checked={policy[key]} disabled/> {label} <span className="text-xs">(inactive policy setting)</span></label>)}</div>
+              <section className="rounded-lg border p-4 space-y-3">
+                <h3 className="font-semibold">AI camera detection</h3>
+                <label className="block"><input type="checkbox" checked={policy.ai_review} onChange={e=>setPolicy(p=>({...p,ai_review:e.target.checked,ai_enforce:e.target.checked?p.ai_enforce:false,ai_mobile_enforce:e.target.checked?p.ai_mobile_enforce:false}))}/> Enable AI observation logs</label>
+                <label className="block">Detector <select className="ml-2 rounded border p-2" disabled={!policy.ai_review} value={policy.ai_source} onChange={e=>setPolicy(p=>({...p,ai_source:e.target.value==="cloud"?"cloud":"browser"}))}><option value="browser">Browser AI (COCO-SSD)</option><option value="cloud" disabled={!cloudReady}>Cloud YOLO {cloudReady?"":"— not configured"}</option></select></label>
+                <p className="text-xs text-slate-600">Browser AI processes video locally. Cloud AI sends sampled JPEG frames to the configured service. Neither mode records audio.</p>
+                {([["mobile","Mobile phone"],["book","Books (not every type of notes)"],["multiple","Multiple persons"],["absence","Student absence"]] as const).map(([key,label])=><label key={key} className="block"><input type="checkbox" checked={policy[key]} disabled={!policy.ai_review} onChange={e=>setPolicy(p=>({...p,[key]:e.target.checked}))}/> {label}</label>)}
+                <label className="block"><input type="checkbox" checked={policy.ai_enforce} disabled={!policy.ai_enforce && !policy.ai_review} onChange={e=>{if(!e.target.checked||window.confirm("AI may misclassify objects and people. Repeated signals can count towards the warning limit and auto-submit the exam. Enable only for validated desktop exams?"))setPolicy(p=>({...p,ai_enforce:e.target.checked}));}}/> Automatic AI warnings (desktop)</label>
+                <label className="block"><input type="checkbox" checked={policy.ai_mobile_enforce} disabled={!policy.ai_mobile_enforce && (!policy.ai_review || !allowMobile)} onChange={e=>{if(!e.target.checked||window.confirm("Have you tested mobile camera detection with real devices, lighting and positioning? Repeated false detections can auto-submit an exam. Enable only for validated mobile exams."))setPolicy(p=>({...p,ai_mobile_enforce:e.target.checked}));}}/> Automatic AI warnings (mobile)</label>
+                <p className="text-xs text-slate-600">Desktop and mobile are independent opt-ins. Repeated samples are required; continuous detections are deduplicated. Enabled warnings count towards the configured auto-submit limit. Leave both off for review-only.</p>
+              </section>
               <label className="block"><input type="checkbox" checked={policy.submit_on_leave} onChange={e=>setPolicy(p=>({...p,submit_on_leave:e.target.checked}))}/> Automatically submit saved answers on confirmed Leave Quiz (not accidental window closure)</label>
               <label className="block">Security mode <select className="border p-2" value={policy.strict ? "strict" : policy.advanced ? "advanced" : "normal"} onChange={e=>setPolicy(p=>({...p,advanced:e.target.value!=="normal",strict:e.target.value==="strict"}))}><option value="normal">Normal</option><option value="advanced">Advanced</option><option value="strict">Strict (preview)</option></select></label>
               <p className="text-sm">Strict requires consent, one monitor and Guard verification; foreground applications outside the allowlist are reported. OS lockdown is not included.</p>

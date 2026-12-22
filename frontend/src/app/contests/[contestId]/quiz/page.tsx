@@ -1,4 +1,5 @@
 "use client";
+import {cameraKind, listCameras, preferredCamera, cameraConstraints, type CameraChoice} from "../../../services/camera-choice";
 
 import {
   Suspense,
@@ -14,7 +15,7 @@ import LiveAI from "@/app/components/live-ai";
 import { isMobileDevice, supportsMobileExam } from "@/app/services/mobile-exam";
 import { ScheduleDate } from "@/app/components/schedule-date";
 import CameraIndicator from "@/app/components/camera-indicator";
-import { AI_DETECTION_ENABLED } from "@/app/types/ai-camera-mode";
+import { AITracker, AI_LABELS, AI_POLICY_KEYS, type TrackedIncident } from "@/app/services/ai-detection";
 import { useParams } from "next/navigation";
 
 import { useAuth } from "@/app/hooks/use-auth";
@@ -91,7 +92,6 @@ function formatTime(milliseconds: number): string {
 
 
 function QuizContent({participantId,mobileMode}: {participantId: number;mobileMode:boolean}) {
-  const detectionEnabled=AI_DETECTION_ENABLED && !mobileMode;
 
   const params = useParams<{ contestId: string }>();
 
@@ -114,6 +114,12 @@ function QuizContent({participantId,mobileMode}: {participantId: number;mobileMo
 
   const [timing, setTiming] =
     useState<ContestTiming | null>(null);
+  const detectionEnabled=timing?.exam_policy?.ai_review===true;
+  const aiSource=timing?.exam_policy?.ai_source==="cloud"?"cloud":"browser";
+  const [sessionMobileMode,setSessionMobileMode]=useState<boolean|null|undefined>(undefined);
+  const chosenMobileMode=sessionMobileMode===undefined?mobileMode:sessionMobileMode;
+  const automaticAI = detectionEnabled && chosenMobileMode!==null && !!(chosenMobileMode?timing?.exam_policy?.ai_mobile_enforce:timing?.exam_policy?.ai_enforce);
+  const [aiTracker]=useState(()=>new AITracker());
 
   const [clockOffsetMs, setClockOffsetMs] =
     useState<number | null>(null);
@@ -179,9 +185,6 @@ function QuizContent({participantId,mobileMode}: {participantId: number;mobileMo
   const [retry, setRetry] = useState(0);
   const answersRef = useRef(answers);
 
-  const aiBlocked = useRef(detectionEnabled);
-  const [aiPaused, setAiPaused] = useState(detectionEnabled);
-  const updateAIBlocked = (blocked: boolean) => { const waiting = detectionEnabled && blocked; aiBlocked.current = waiting; setAiPaused(waiting); };
   const confirmingClose = useRef(false);
   const recoveryKey = `quiz-recovery:${participantId}:${contestId}`;
   const [sessionRetry, setSessionRetry] = useState(0);
@@ -280,6 +283,10 @@ function QuizContent({participantId,mobileMode}: {participantId: number;mobileMo
   const cameraGeneration = useRef(0);
   const cameraBusy = useRef(false);
   const cameraPrompt = useRef(false);
+  const [choices,setChoices] = useState<CameraChoice[]>([]);
+  const [selectedCamera,setSelectedCamera] = useState("");
+  const [previewOK,setPreviewOK] = useState(false);
+  const previewValid = useRef(false);
   const cameraHealthy = useRef(false);
   const monitorCleanup = useRef<(() => void) | null>(null);
   const [cameraReady, setCameraReady] = useState(false);
@@ -288,6 +295,8 @@ function QuizContent({participantId,mobileMode}: {participantId: number;mobileMo
   const cameraLive = () => cameraHealthy.current && Boolean(cameraStream.current?.getVideoTracks().some(t => t.readyState === "live" && t.enabled && !t.muted));
   const stopCamera = useCallback(() => {
     cameraGeneration.current++;
+    previewValid.current = false;
+    setPreviewOK(false);
     cameraHealthy.current = false;
     monitorCleanup.current?.();
     monitorCleanup.current = null;
@@ -298,7 +307,7 @@ function QuizContent({participantId,mobileMode}: {participantId: number;mobileMo
     window.addEventListener("pagehide", stopCamera);
     return () => { window.removeEventListener("pagehide", stopCamera); stopCamera(); };
   }, [stopCamera]);
-  const enableCamera = async () => {
+  const enableCamera = async (id?:string) => {
     if (cameraBusy.current || !identityValid() || closingRef.current) return;
     cameraBusy.current = true;
     cameraPrompt.current = true;
@@ -310,13 +319,25 @@ function QuizContent({participantId,mobileMode}: {participantId: number;mobileMo
     const generation = cameraGeneration.current;
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error("Camera requires localhost or HTTPS.");
-      const stream = await navigator.mediaDevices.getUserMedia({video: {facingMode:{ideal:"user"},width: {ideal: 640}, height: {ideal: 480}, frameRate: {ideal: 15, max: 20}}, audio: false});
+      if (!mobileMode && !id) {
+        const valid = () => generation === cameraGeneration.current && identityValid() && !closingRef.current;
+        const list = await listCameras(navigator.mediaDevices,valid);
+        if (valid()) { setChoices(list); setSelectedCamera(preferredCamera(list)); }
+        return;
+      }
+      const stream = await navigator.mediaDevices.getUserMedia(cameraConstraints(mobileMode ? undefined : id));
       if (generation !== cameraGeneration.current || !identityValid() || closingRef.current) {
         stream.getTracks().forEach(t => t.stop()); return;
       }
       cameraStream.current = stream;
       const track = stream.getVideoTracks()[0];
       if (!track) throw new Error("No video track available.");
+      const matchesChoice = () => {
+        if (mobileMode) return true;
+        const actual = track.getSettings().deviceId;
+        return (!actual || actual === id) && cameraKind(track.label) !== "linked";
+      };
+      if (!matchesChoice()) throw new Error("Choose a built-in or USB webcam and retry.");
       // Independent video element keeps monitoring alive across UI changes.
       const video = document.createElement("video");
       video.muted = true; video.playsInline = true; video.srcObject = stream;
@@ -345,7 +366,7 @@ function QuizContent({participantId,mobileMode}: {participantId: number;mobileMo
       timer = window.setInterval(() => {
         if (generation !== cameraGeneration.current) return;
         const now = performance.now();
-        if (track.readyState !== "live" || !track.enabled) { ended(); return; }
+        if (!matchesChoice() || track.readyState !== "live" || !track.enabled) { ended(); return; }
         if (track.muted || video.readyState < 2 || !video.videoWidth) {
           goodFrames = 0;
           unavailableSince ??= now;
@@ -368,14 +389,16 @@ function QuizContent({participantId,mobileMode}: {participantId: number;mobileMo
           previous = gray;
           if (dark / gray.length >= 0.98) {
             goodFrames = 0; darkSince ??= now;
-            if (now - darkSince >= 5000) fail("Black camera feed detected. Check lighting or reconnect DroidCam.");
+            if (now - darkSince >= 5000) fail("Black camera feed detected. Check lighting or reconnect your webcam.");
             return;
           }
           darkSince = null;
           if (now - lastChange >= 10000) { fail("Camera feed appears frozen. Reconnect to continue."); return; }
           goodFrames++;
-          if (goodFrames >= 2 && !cameraHealthy.current) {
-            cameraHealthy.current = true; setCameraReady(true); setCameraError(""); setCameraLoading(false);
+          if (goodFrames >= 2 && !cameraHealthy.current && !previewValid.current) {
+            if (mobileMode) { cameraHealthy.current = true; setCameraReady(true); }
+            else { previewValid.current = true; setPreviewOK(true); }
+            setCameraError(""); setCameraLoading(false);
           }
         } catch { fail("Unable to read camera frames. Reconnect to continue."); }
       }, 500);
@@ -586,7 +609,7 @@ function QuizContent({participantId,mobileMode}: {participantId: number;mobileMo
 
 
   // Automatic AI enforcement is not offered in this release. Do not silently downgrade an exam that requires it.
-  const requiresUnavailableAI = !!timing?.exam_policy?.ai_enforce;
+  const requiresUnavailableAI = !!(mobileMode?timing?.exam_policy?.ai_mobile_enforce:timing?.exam_policy?.ai_enforce) && !detectionEnabled;
   const mobileDenied=!!timing && mobileMode && !supportsMobileExam(timing);
   const canPrepare = !!timing && isParticipant && contestAvailable && !requiresUnavailableAI && !mobileDenied && !accountChanged && !terminated && score === null && !closing;
   useEffect(() => {
@@ -633,14 +656,19 @@ function QuizContent({participantId,mobileMode}: {participantId: number;mobileMo
       setCameraReady(false);
     }
   }, [contestAvailable, isParticipant, accountChanged, terminated, score, sessionError, closing, stopCamera]);
-  const reportAI = (reason: string) => {
-    const policy = timing?.exam_policy;
-    const key = ({"AI: NO_PERSON":"absence", "AI: MULTIPLE_PERSONS":"multiple", "AI: MOBILE_PHONE":"mobile", "AI: BOOK_DETECTED":"book"} as const)[reason as "AI: NO_PERSON"];
-    if (!policy?.ai_enforce || !key || !policy[key]) return;
-    if (!isParticipant || !sessionToken || contestStatus !== "ONGOING" || !isFullscreen || !identityValid() || !cameraLive() || warningPending.current || closingRef.current || confirmingClose.current || submissionCompleted.current || submissionInProgress.current) return;
-    warningPending.current = true;
-    setIncident({id: crypto.randomUUID(), reason, answers: answerPayload(answersRef.current)});
-    setWarning(reason);
+  const reportAI = async (event: TrackedIncident):Promise<boolean> => {
+    const policy=timing?.exam_policy;
+    const active=()=>identityValid() && cameraLive() && foregroundReady() && !warningPending.current && !closingRef.current && !confirmingClose.current && !submissionCompleted.current && !submissionInProgress.current;
+    if (!policy?.ai_review || !policy[AI_POLICY_KEYS[event.kind]] || !isParticipant || !sessionToken || contestStatus!=="ONGOING" || !examReady || !active()) return false;
+    try{
+      const result=await apiRequest<{recorded:boolean;automatic:boolean;cooldown?:boolean}>(`/quizzes/contests/${contestId}/ai/observe/`,{method:"POST",body:JSON.stringify({event_id:event.eventId,kind:event.kind,proofs:event.proofs}),headers:{"X-Quiz-Session":sessionToken}});
+      if(result.recorded && result.automatic && active()){
+        warningPending.current=true;
+        setIncident({id:event.eventId,reason:"AI: "+event.kind,answers:answerPayload(answersRef.current)});
+        setWarning(AI_LABELS[event.kind]+" — automated camera signal; contact your instructor if incorrect.");
+      }
+      return result.recorded || result.cooldown===true;
+    }catch{return false;}
   };
   useEffect(() => {
     const onGuardApp = (e: MessageEvent) => {
@@ -814,7 +842,6 @@ function QuizContent({participantId,mobileMode}: {participantId: number;mobileMo
       await enterFullscreen();
     }
     if (foregroundReady()) {
-      updateAIBlocked(true);
       warningPending.current = false;
       setWarning("");
     }
@@ -855,6 +882,7 @@ function QuizContent({participantId,mobileMode}: {participantId: number;mobileMo
         }
 
         try { localStorage.setItem(recoveryKey, JSON.stringify({token: data.session_token, answers: answersRef.current})); } catch {}
+        setSessionMobileMode(data.mobile_mode);
         setSessionToken(data.session_token);
         setRecoveryStarted(null);
         setViolationCount(data.violation_count);
@@ -1145,7 +1173,7 @@ function QuizContent({participantId,mobileMode}: {participantId: number;mobileMo
       contestStatus !== "ONGOING" ||
       !sessionToken ||
       !examReady ||
-      !cameraLive() || aiBlocked.current ||
+      !cameraLive() ||
       warningPending.current || !foregroundReady() ||
       submitting ||
       closing
@@ -1237,7 +1265,6 @@ function QuizContent({participantId,mobileMode}: {participantId: number;mobileMo
       return;
     }
 
-    if (aiBlocked.current) { setError("Wait for AI monitoring to recover."); return; }
     if (!cameraLive()) { setError("Reconnect camera before submitting."); return; }
     if (!examReady || warningPending.current || !foregroundReady()) {
       setError(mobileMode?"Return to the active quiz tab before submitting.":"Enter fullscreen before submitting.");
@@ -1626,12 +1653,40 @@ function QuizContent({participantId,mobileMode}: {participantId: number;mobileMo
     return <main className="flex min-h-screen items-center justify-center bg-slate-900 p-6 text-white">
       <section className="w-full max-w-lg rounded-xl bg-slate-800 p-8 text-center">
         <h1 className="text-2xl font-bold">{hasStarted ? "Quiz Paused — Camera Unavailable" : "Camera Required"}</h1>
-        <p className="mt-4">Enable your webcam to continue. {detectionEnabled ? "Video frames are sent to the configured AI service for review-only detection. No audio is collected by this page." : "Camera health is checked locally. AI object detection is not enabled; this page does not upload or record video or audio."}</p>
+        <p className="mt-4">Enable your webcam to continue. {detectionEnabled ? (aiSource==="cloud"?"Sampled JPEG frames are sent securely to the configured detector. No audio is collected.":"AI runs locally in this browser. Only observation metadata is sent; no video or audio is uploaded.") : "Camera health is checked locally. AI object detection is not enabled; this page does not upload or record video or audio."}</p>
+        {detectionEnabled&&<p className="mt-3 text-sm">{automaticAI?"Automatic AI warnings can count toward the auto-submit limit.":"AI signals are recorded for instructor review only."} AI can make mistakes; notify your instructor if a detection is incorrect.</p>}
         <p className="mt-3">{contestStatus === "UPCOMING" ? "Starts in" : "Time remaining"}: {formatTime((contestStatus === "UPCOMING" ? timeUntilStart : remainingTime) ?? 0)}</p>
         <p className="mt-3">Your answers are preserved while the camera is unavailable.</p>
         {permissionBlocked && <div className="mt-4 rounded bg-slate-700 p-4 text-left text-sm"><p>1. Click the camera or site information icon beside the address.</p><p>2. Set Camera to Allow, or reset the blocked permission.</p><p>3. Return here and press Retry Camera Permission.</p></div>}
         {cameraError && <p role="alert" className="mt-4 text-red-300">{cameraError}</p>}
+        {!mobileMode && <p className="mt-4 text-sm">Use a built-in or USB webcam. Granting permission may briefly activate your default camera. Check the preview before continuing.</p>}
+        {mobileMode || !choices.length ? (
         <button disabled={cameraLoading || closing} onClick={() => void enableCamera()} className="mt-6 w-full rounded bg-blue-600 p-3 disabled:opacity-50">{cameraLoading ? "Connecting / checking video feed..." : permissionBlocked ? "Retry Camera Permission" : "Enable / Reconnect Camera"}</button>
+        ) : <div className="mt-4 space-y-3">
+          <label className="block text-left" htmlFor="exam-camera">Exam webcam</label>
+          <select id="exam-camera" className="w-full rounded bg-white p-3 text-black" disabled={cameraLoading || closing}
+            value={selectedCamera} onChange={e=>{stopCamera(); setCameraError(""); setSelectedCamera(e.target.value);}}>
+            <option value="">Select a webcam</option>
+            {choices.map(d=><option key={d.id} value={d.id} disabled={d.kind==="linked"}>
+              {d.label}{d.kind==="linked" ? " (phone / virtual camera unavailable)" : ""}
+            </option>)}
+          </select>
+          {previewOK ? <>
+            <video ref={cameraPreview} autoPlay muted playsInline aria-label="Webcam preview" className="mx-auto w-64 rounded bg-black" />
+            <button disabled={closing} className="w-full rounded bg-blue-600 p-3" onClick={()=>{
+              const track = cameraStream.current?.getVideoTracks()[0];
+              if (!previewValid.current || closingRef.current || !identityValid()) return;
+              if (!track || track.readyState!=="live" || !track.enabled || track.muted ||
+                  (track.getSettings().deviceId && track.getSettings().deviceId!==selectedCamera)) {
+                stopCamera(); setCameraError("Camera unavailable. Preview again."); return;
+              }
+              cameraHealthy.current=true; setCameraReady(true);
+            }}>Confirm webcam and continue</button>
+          </> : <button className="w-full rounded bg-blue-600 p-3 disabled:opacity-50" disabled={!selectedCamera || cameraLoading || closing}
+            onClick={()=>void enableCamera(selectedCamera)}>{cameraLoading?"Checking webcam...":"Preview webcam"}</button>}
+          <button className="w-full rounded border p-2" disabled={cameraLoading || closing}
+            onClick={()=>void enableCamera()}>Refresh camera list</button>
+        </div>}
         <button disabled={closing} onClick={() => void handleCloseQuiz()} className="mt-3 w-full rounded border p-3">Back to Contests</button>
       </section>
     </main>;
@@ -1688,6 +1743,7 @@ function QuizContent({participantId,mobileMode}: {participantId: number;mobileMo
           <ul className="mt-5 space-y-2 rounded-lg bg-slate-700 p-4 text-left text-sm">
             <li>{mobileMode?"Mobile browser mode: tab visibility and browser checks only. OS apps, screenshots and other devices cannot be reliably blocked.":"Fullscreen mode is required."}</li>
             <li>Only one quiz session is allowed.</li>
+            {detectionEnabled&&<li>{automaticAI?"Automatic AI warnings count toward the configured warning limit.":"AI detection is review-only for your exam mode."}</li>}
             <li>Do not leave the quiz window.</li>
             <li>Copy, paste, cut, right-click, drag and restricted shortcuts are prohibited.</li>
             <li>{timing?.exam_policy?.max_warnings ?? 3} recorded violations automatically submit and close your quiz.</li>
@@ -1765,8 +1821,7 @@ function QuizContent({participantId,mobileMode}: {participantId: number;mobileMo
         )}
 
 
-        {contestStatus === "ONGOING" && aiPaused && <div role="alert" className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900 text-white p-8 text-center">Quiz paused. Waiting for AI verification. Keep your face visible. The timer continues.</div>}
-        {contestAvailable && cameraReady && (detectionEnabled ? <LiveAI enabled={contestStatus === "ONGOING" && isFullscreen && !!sessionToken && !warning && !closing && !accountChanged && !terminated && score === null} stream={cameraStream.current} onViolation={reportAI} onBlocked={updateAIBlocked} /> : <CameraIndicator stream={cameraStream.current} inline={mobileMode}/>)}
+        {contestAvailable && cameraReady && (detectionEnabled && sessionToken && timing.exam_policy ? <LiveAI enabled={contestStatus === "ONGOING" && examReady && !warning && !closing && !accountChanged && !terminated && score === null} stream={cameraStream.current} source={aiSource} contestId={contestId} sessionToken={sessionToken} flags={timing.exam_policy} tracker={aiTracker} onObservation={reportAI} inline={mobileMode}/> : <CameraIndicator stream={cameraStream.current} inline={mobileMode}/>)}
         <p className="mb-3 text-sm">Official deadline: <ScheduleDate value={timing.end_time} zone={timing.schedule_timezone}/></p>
         {/* Official contest timer */}
 
@@ -1957,7 +2012,7 @@ function QuizContent({participantId,mobileMode}: {participantId: number;mobileMo
 
                         {isWritten(question) ? <WrittenAnswer question={question}
                           value={typeof answers[question.id] === "string" ? String(answers[question.id]) : ""}
-                          disabled={submitting || closing || aiPaused || !!warning}
+                          disabled={submitting || closing || !!warning}
                           onChange={value => handleAnswerChange(question.id, value)} /> : question.options.map((option) => (
 
                           <label

@@ -5,5 +5,5 @@ export function isMobileDevice() {
 }
 export function supportsMobileExam(contest: { allow_mobile_exam?: boolean; exam_policy?: {advanced?:boolean;strict?:boolean;ai_enforce?:boolean} }) {
   return contest.allow_mobile_exam === true && !contest.exam_policy?.advanced &&
-    !contest.exam_policy?.strict && !contest.exam_policy?.ai_enforce;
+    !contest.exam_policy?.strict;
 }

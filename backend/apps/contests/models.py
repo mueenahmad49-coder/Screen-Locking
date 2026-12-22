@@ -5,6 +5,7 @@ from django.utils import timezone
 from django.core.exceptions import ValidationError
 from .schedule_lock import LOCKED_FIELDS, schedule_update_errors
 from .scheduling import DEFAULT_SCHEDULE_TIMEZONE, validate_schedule_timezone, mobile_policy_errors
+from .ai_policy import ai_policy_error
 
 class Contest(models.Model):
 
@@ -54,7 +55,21 @@ class Contest(models.Model):
             changes = {field: getattr(self, field) for field in (*LOCKED_FIELDS, "status")}
             errors.update(schedule_update_errors(previous, changes, timezone.now()))
 
-     errors.update(mobile_policy_errors(previous, {"allow_mobile_exam": self.allow_mobile_exam, "exam_policy": self.exam_policy}))
+     changed_policy = previous is None or self.exam_policy != previous.exam_policy
+     publishing = self.status == self.Status.PUBLISHED and (previous is None or previous.status != self.Status.PUBLISHED)
+     if previous is not None and changed_policy and (previous.status != self.Status.DRAFT or previous.quiz_sessions.exists() or previous.quiz_submissions.exists()):
+        errors["exam_policy"] = "Security settings are locked after publication or use."
+     if not isinstance(self.exam_policy, dict):
+        errors["exam_policy"] = "Invalid exam policy."
+     else:
+        if changed_policy or publishing:
+            if "ai_mobile_enforce" in self.exam_policy and type(self.exam_policy["ai_mobile_enforce"]) is not bool:
+                errors["exam_policy"] = "Mobile automatic AI warnings must be a boolean."
+            else:
+                ai_error = ai_policy_error(self.exam_policy)
+                if ai_error:
+                    errors["exam_policy"] = ai_error
+        errors.update(mobile_policy_errors(previous, {"allow_mobile_exam": self.allow_mobile_exam, "exam_policy": self.exam_policy}))
 
      if self.start_time and self.end_time:
         if self.end_time <= self.start_time:

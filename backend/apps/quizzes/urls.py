@@ -21,6 +21,7 @@ from .session_views import (
 
 
 from .monitoring_views import AdminMonitoringView
+from .ai_views import AIObservationView, AICloudDetectionView, AdminAIObservationsView, AIStatusView
 
 from .participant_views import ParticipantDashboardView, OwnSubmissionAnswersView
 
@@ -37,6 +38,11 @@ from .appeal_views import ParticipantAppeals, AdminAppeals, AdminAppealDetail, A
 from .reattempt_views import ParticipantReattempts, AdminReattempts, AdminReattemptDecision
 
 urlpatterns = [
+    path("ai/status/", AIStatusView.as_view()),
+    path("admin/ai-observations/", AdminAIObservationsView.as_view()),
+    path("contests/<int:contest_id>/ai/observe/", AIObservationView.as_view()),
+    path("contests/<int:contest_id>/ai/detect/", AICloudDetectionView.as_view()),
+
     path("participant/reattempts/", ParticipantReattempts.as_view()),
     path("admin/reattempts/", AdminReattempts.as_view()),
     path("admin/reattempts/<int:pk>/", AdminReattemptDecision.as_view()),

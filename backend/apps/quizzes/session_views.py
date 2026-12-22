@@ -13,10 +13,11 @@ from rest_framework.exceptions import PermissionDenied
 
 from apps.contests.models import Contest
 from apps.contests.scheduling import is_mobile_request, mobile_is_allowed
+from apps.contests.ai_policy import automatic_ai_warnings
 from apps.registrations.models import Registration
 from apps.registrations.permissions import IsParticipant
 
-from .models import QuizSession, QuizSubmission, QuizViolation
+from .models import QuizSession, QuizSubmission, QuizViolation, QuizAIObservation
 from .serializers import (QuizSessionTokenSerializer, QuizViolationSerializer,
     QuizSubmissionCreateSerializer, QuizSubmissionResultSerializer)
 
@@ -43,7 +44,8 @@ class QuizSessionStartView(APIView):
             status=Contest.Status.PUBLISHED,
         )
 
-        if is_mobile_request(request) and not mobile_is_allowed(contest):
+        mobile_mode = is_mobile_request(request)
+        if mobile_mode and not mobile_is_allowed(contest):
             raise PermissionDenied("This exam requires a desktop browser. Mobile access is not enabled for this contest.")
 
         if contest.exam_policy.get("strict") and request.data.get("strict_consent") is not True:
@@ -94,9 +96,11 @@ class QuizSessionStartView(APIView):
                     resumed = QuizSession.objects.filter(contest=contest, participant=request.user,
                         session_token=token_serializer.validated_data["session_token"], is_active=True).first()
                     if resumed:
+                        if resumed.mobile_mode is not None and resumed.mobile_mode != mobile_mode:
+                            raise PermissionDenied("Resume the quiz in its original desktop or mobile mode.")
                         resumed.last_heartbeat = now
                         resumed.save(update_fields=["last_heartbeat"])
-                        return Response({"message": "Quiz session recovered.", "session_token": str(resumed.session_token),
+                        return Response({"message": "Quiz session recovered.", "session_token": str(resumed.session_token), "mobile_mode": resumed.mobile_mode,
                             "heartbeat_interval": 10, "session_timeout": SESSION_TIMEOUT,
                             "violation_count": QuizViolation.objects.filter(session__contest=contest, session__participant=request.user).count()})
 
@@ -117,6 +121,7 @@ class QuizSessionStartView(APIView):
                     contest=contest,
                     participant=request.user,
                     last_heartbeat=now,
+                    mobile_mode=mobile_mode,
                 )
 
         except IntegrityError:
@@ -131,6 +136,7 @@ class QuizSessionStartView(APIView):
             {
                 "message": "Quiz session started successfully.",
                 "session_token": str(session.session_token),
+                "mobile_mode": session.mobile_mode,
                 "heartbeat_interval": 10,
                 "session_timeout": SESSION_TIMEOUT,
                 "violation_count": QuizViolation.objects.filter(session__contest=contest, session__participant=request.user).count(),
@@ -292,8 +298,17 @@ class QuizViolationView(APIView):
         policy = session.contest.exam_policy
         reason = data["reason"]
         ai_kind = {"AI: NO_PERSON":"absence", "AI: MULTIPLE_PERSONS":"multiple", "AI: MOBILE_PHONE":"mobile", "AI: BOOK_DETECTED":"book"}.get(reason)
-        if reason.startswith("AI:") and (not policy.get("ai_enforce") or not policy.get(ai_kind, False)):
-            return Response({"violation_count": events.count(), "terminated": False, "result": None})
+        if reason.startswith("AI:"):
+            # A matching, previously accepted observation is required. AI
+            # review records never contribute to the ordinary warning count.
+            if not (automatic_ai_warnings(policy, session.mobile_mode) and policy.get(ai_kind, False)):
+                raise PermissionDenied("Automatic AI warning is not enabled.")
+            if not QuizAIObservation.objects.filter(
+                event_id=data["event_id"], session=session, kind=reason[4:],
+                source=policy.get("ai_source", "browser"),
+                created_at__gte=now-timedelta(minutes=3),
+            ).exists():
+                raise PermissionDenied("A confirmed AI observation is required.")
         count = events.count()
         result = None
         if count >= policy.get("max_warnings", 3) - 1:

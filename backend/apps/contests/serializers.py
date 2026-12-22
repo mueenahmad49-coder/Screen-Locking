@@ -5,6 +5,7 @@ from .schedule_lock import schedule_is_locked, schedule_update_errors
 from .models import Contest
 from .scheduling import mobile_policy_errors
 from .policy import DEFAULT_POLICY
+from .ai_policy import ai_policy_error
 
 
 class ContestSerializer(serializers.ModelSerializer):
@@ -61,6 +62,9 @@ class ContestSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Invalid warning limit or application list.")
         if value['strict'] and not value['advanced']:
             raise serializers.ValidationError('Strict mode requires Advanced security.')
+        ai_error = ai_policy_error(value)
+        if ai_error:
+            raise serializers.ValidationError(ai_error)
         return value
 
     def validate(self, attrs):
@@ -69,6 +73,10 @@ class ContestSerializer(serializers.ModelSerializer):
             errors = schedule_update_errors(instance, attrs, timezone.now())
             if errors:
                 raise serializers.ValidationError(errors)
+        if attrs.get("status") == Contest.Status.PUBLISHED and (instance is None or instance.status != Contest.Status.PUBLISHED):
+            ai_error = ai_policy_error(attrs.get("exam_policy", instance.exam_policy if instance else DEFAULT_POLICY))
+            if ai_error:
+                raise serializers.ValidationError({"exam_policy": ai_error})
         mobile_errors = mobile_policy_errors(instance, attrs)
         if mobile_errors:
             raise serializers.ValidationError(mobile_errors)

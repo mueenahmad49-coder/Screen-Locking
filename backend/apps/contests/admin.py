@@ -64,7 +64,7 @@ class ContestAdmin(admin.ModelAdmin):
             if schedule_is_locked(obj, timezone.now()):
                 fields = (*fields, *LOCKED_FIELDS)
             if obj.status != Contest.Status.DRAFT or obj.quiz_sessions.exists() or obj.quiz_submissions.exists():
-                fields = (*fields, "allow_mobile_exam")
+                fields = (*fields, "allow_mobile_exam", "exam_policy")
         return fields
 
     def save_model(self, request, obj, form, change):

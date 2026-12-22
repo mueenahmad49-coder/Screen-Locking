@@ -35,6 +35,7 @@ export interface QuizAnswerResult {
 
 
 export interface QuizSessionResponse {
+    mobile_mode?: boolean | null;
     message: string;
     session_token: string;
     heartbeat_interval: number;

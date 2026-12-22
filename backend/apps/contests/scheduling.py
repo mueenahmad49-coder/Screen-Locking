@@ -12,7 +12,7 @@ def validate_schedule_timezone(value):
 def mobile_is_allowed(contest):
     policy = contest.exam_policy or {}
     return bool(contest.allow_mobile_exam and not (
-        policy.get("advanced") or policy.get("strict") or policy.get("ai_enforce")
+        policy.get("advanced") or policy.get("strict")
     ))
 
 def mobile_policy_errors(instance, changes):
@@ -21,8 +21,10 @@ def mobile_policy_errors(instance, changes):
     if instance and "allow_mobile_exam" in changes and enabled != instance.allow_mobile_exam:
         if instance.status != "DRAFT" or instance.quiz_sessions.exists() or instance.quiz_submissions.exists():
             return {"allow_mobile_exam": "Mobile access is locked after publication or use."}
-    if enabled and (policy.get("advanced") or policy.get("strict") or policy.get("ai_enforce")):
-        return {"allow_mobile_exam": "Mobile browser exams require Normal security without automatic AI enforcement."}
+    if enabled and (policy.get("advanced") or policy.get("strict")):
+        return {"allow_mobile_exam": "Mobile browser exams require Normal security."}
+    if policy.get("ai_mobile_enforce") and not enabled:
+        return {"exam_policy": "Mobile AI warnings require mobile browser access."}
     return {}
 
 def is_mobile_request(request):
